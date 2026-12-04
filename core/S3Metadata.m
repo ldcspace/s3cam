@@ -22,7 +22,7 @@ static BOOL S3FloatFrom(id v, float *out) {
     }
 
     if (CFGetTypeID((__bridge CFTypeRef)v) == CFNumberGetTypeID()) {
-        double d = [(__bridge NSNumber *)v doubleValue];
+        double d = [(NSNumber *)v doubleValue];
         if (isfinite(d)) { *out = (float)d; return YES; }
         return NO;
     }
