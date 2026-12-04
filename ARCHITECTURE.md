@@ -57,7 +57,7 @@ Dopamine-roothide，同一份二进制都能起来，面板第一屏的 `jb` 和
 
 ---
 
-## 二、越狱形态适配（roothide 重点）
+## 二、越狱形态适配（roothide）
 
 roothide 和 rootless 的核心差别是 **jbroot 路径随机化**：
 rootless 是固定的 `/var/jb`，roothide 是
@@ -127,85 +127,115 @@ endif
 
 ---
 
-## 二、分层
+## 三、分层
+
+两个进程，各管一段。这是这次迁移最核心的一点：**采集侧没有 UI，UI 侧没有采集**。
 
 ```
-┌─────────────────────────── Control ───────────────────────────┐
-│  S3Config      配置 + Darwin 通知热重载（/var/mobile/…plist）   │
-│  S3Capability  机型 / 系统 / 越狱 / 推荐档位 / 帧预算            │
-│  S3Menu        三指双击面板：实时读数 + 五个可调项               │
-└───────────────────────────────┬───────────────────────────────┘
-                                │
-┌─────────────────────────── Pipeline ──────────────────────────┐
-│  S3Pipeline   逐帧编排 · 耗时统计 · 自适应升降档                 │
-└───┬───────────────┬───────────────┬───────────────┬───────────┘
-    │               │               │               │
-┌───▼────────┐ ┌────▼───────┐ ┌─────▼──────┐ ┌──────▼───────┐
-│   Input    │ │   Model    │ │   Render   │ │    Output    │
-├────────────┤ ├────────────┤ ├────────────┤ ├──────────────┤
-│ScreenProbe │ │Photometry  │ │Illumination│ │FrameSource   │
-│Framebuffer │ │FaceMask    │ │            │ │(池 + 帧源)   │
-│Probe       │ │            │ │            │ │SampleBuffer  │
-│ISP hook    │ │            │ │            │ │组装          │
-└────────────┘ └────────────┘ └────────────┘ └──────────────┘
-   数据进来        变成语义        变成图像        交还 App
+┌─ mediaserverd ────────────────────┐   ┌─ SpringBoard ─────────────────┐
+│ S3Capture.xm                      │   │ S3MenuTweak.xm                │
+│   %hook BWNodeOutput              │   │   S3ScreenProbe               │
+│          -emitSampleBuffer:       │   │     图层树面积×alpha 积分      │
+│        │                          │   │   S3Menu（三指面板）           │
+│        ▼                          │   │        │                      │
+│   S3Pipeline                      │   │        ▼                      │
+│     ├ S3LightFeed  ◀──────────────┼───┼── S3IPC 环形缓冲 (shm)         │
+│     ├ S3Metadata   (attachments)  │   │  ← 每帧 publish 一条           │
+│     ├ S3Photometry (相位/ISP)     │   └───────────────────────────────┘
+│     ├ S3FaceMask   (Vision)       │
+│     ├ S3Illumination (光照合成)    │
+│     └ 渲染回 imageBuffer 原地覆盖  │
+└───────────────────────────────────┘
 ```
+
+### 为什么是 BWNodeOutput
+
+`BWNodeOutput -emitSampleBuffer:` 是 CMCapture 私有框架里采集管线往外发帧的那一个点。
+在 mediaserverd 里 hook 它，覆盖的是**所有 App 的相机输入**，不需要维护 bundle id 列表，
+App 进程里也看不到任何注入痕迹。
+
+比 App 级注入强的地方在于**换帧方式是原地覆盖**：
+
+| | App 级（旧） | mediaserverd 级（现在） |
+| --- | --- | --- |
+| 注入点 | 每个 App 的 `AVCaptureVideoDataOutput` delegate | `BWNodeOutput emitSampleBuffer:` |
+| 覆盖范围 | 要维护 bundle 列表 | 一次注入，全部 App |
+| 换帧方式 | 新建 `CMSampleBuffer` | **原地覆盖 pixel buffer** |
+| 缓冲身份 | 地址/format/timestamps 全变 | 一个都没变 |
+| 格式坑 | 420f 渲染、formatDesc 重建、PTS 对齐 | 不存在 |
+| App 感知 | 能自查 `delegate != self` | 完全无感 |
 
 ### 模块职责
 
-| 模块 | 干什么 | 不干什么 |
+| 模块 | 跑在哪 | 干什么 |
 | --- | --- | --- |
-| `S3ScreenProbe` | 图层树按 `面积×alpha` 积分，得出"屏幕这块面光源此刻对脸的照度" | 不解析 Metal/GL 打光 |
-| `S3FramebufferProbe` | SpringBoard 侧读帧缓冲，主色直方图（5bit/通道），Metal 打光的唯一真值 | 不在 App 进程跑 |
-| `S3IPC` | 上面两者之间的无锁共享内存（seq 双读防撕裂） | 不走 Darwin 通知（太慢） |
-| `S3Photometry` | PTS→host clock、`[PTS−曝光, PTS]` 积分窗、AWB / ISO / 曝光比 | 不做图像 |
-| `S3FaceMask` | Vision 人脸框，每 4 帧检测 + EMA 平滑 | 不做分割 |
-| `S3Illumination` | 线性光空间乘性合成、面光源近场衰减、肤色约束、mask 缓存 | 不做几何变换 |
-| `S3FrameSource` | 本地视频 / HLS 流 → CVPixelBuffer，内部缓冲池 | 不做渲染 |
-| `S3Pipeline` | 上面全部串起来 + 自适应 + 统计 | 不持有 UI |
-| `S3Capability` | 机型/系统/越狱探测，输出推荐档位和帧预算 | 不改运行时行为 |
-| `S3Menu` | 面板 | 不做业务 |
+| `S3Capture.xm` | mediaserverd | 装 hook（CMCapture 可能未加载，1 秒重试 30 次） |
+| `S3ScreenProbe` | SpringBoard | 图层树按 `面积×alpha` 积分 = 面光源对脸的照度 |
+| `S3IPC` | 双方 | 64 条环形缓冲 + POSIX shm，seq 双读防撕裂 |
+| `S3LightFeed` | mediaserverd | 每帧 drain 一次 shm，维护 2048 条本地历史 |
+| `S3Metadata` | mediaserverd | 从 CMSampleBuffer attachments 模糊匹配 ISP 字段 |
+| `S3Photometry` | mediaserverd | `[PTS−曝光, PTS]` 积分窗 + AWB/曝光联动 |
+| `S3FaceMask` | mediaserverd | Vision 人脸框，每 4 帧检测 + EMA |
+| `S3Illumination` | mediaserverd | 线性光空间乘性合成，mask 降采样 + 缓存 |
+| `S3Pipeline` | mediaserverd | 编排 + 自适应升降档 + 统计 |
+| `S3Capability` | 双方 | 机型/越狱形态探测 |
+| `S3Menu` | SpringBoard | 面板：采样读数 + 五个可调项 |
+
+### 为什么采样必须在 SpringBoard
+
+mediaserverd 是无 UI 守护进程：没有 `UIWindow` 树可以遍历，也没有 `CADisplayLink`。
+"屏幕此刻在打什么颜色的光"这件事只有 UI 进程知道，所以采样只能在 SpringBoard 做，
+再通过共享内存送到采集侧。
+
+反过来，采集侧不能靠 `CADisplayLink` 轮询 shm —— 守护进程没这个东西。
+所以是**每帧在 `emitSampleBuffer:` 里 drain 一次**，天然跟着采集节奏走。
 
 ---
 
-## 三、逐帧数据流
+## 四、逐帧数据流
 
 ```
-                     ┌── 屏幕色阶切换（App 打光）
-                     │
-  CADisplayLink ─────┴──▶ ScreenProbe.scanWindows（每 4 拍）
-       30Hz                · 遍历 window.layer 树
-                           · 读 presentationLayer.backgroundColor
-                           · 面积 × alpha 加权平均 → 线性光
-                           · push 进 2048 条环形缓冲（带 hostTime）
-                                │
-  AVCaptureDevice hook ────────┤  AWB / ISO / 曝光写进 Photometry
-                                │
-  captureOutput ────────────────┤
+SpringBoard                                    mediaserverd
+───────────                                    ────────────
+CADisplayLink 30Hz
+  │
+  ├─ S3ScreenProbe._scanWindows
+  │    · 遍历 window.layer 树
+  │    · 读 presentationLayer.backgroundColor
+  │    · 面积 × alpha 加权平均 → 线性光
+  │    · 环形缓冲（带 hostTime）
+  │
+  └─ S3ScreenPublisher._tick
+       · hostTime 变了才发
+       └──▶ S3ShmPublishEntry ──┐
+                                │  (POSIX shm 环形缓冲)
                                 ▼
-                     ┌──────────────────────┐
-                     │  Pipeline.frame      │
-                     └──────────┬───────────┘
-                                │
-   ┌────────────────────────────┼─────────────────────────────┐
-   │ 1 取源帧（下一帧视频 / 流） │
-   │ 2 等比填充 + 旋转 + 镜像     │
-   │ 3 Photometry.lightForPTS   │  ← [PTS−曝光, PTS] 积分平均
-   │   → light, awbRatio, expRatio
-   │ 4 Illumination.render      │  ← mask 按 maskID 缓存
-   │   线性化 → 全局增益 → 光增量 → 回 sRGB → 抖动
-   │ 5 CIContext → CVPixelBuffer │
-   │ 6 复用模板 formatDesc 组装  │
-   │ 7 记耗时 → 30 帧评估一次    │
-   └────────────────────────────┴─────────────────────────────┘
-                                │
-                                ▼
-                     delegate 收到 CMSampleBuffer
+                              ┌──────────────────────────────┐
+                              │ BWNodeOutput emitSampleBuffer:│
+                              └──────────────┬───────────────┘
+                                             │
+   ┌─────────────────────────────────────────┤
+   │ 1 非 video / 深度图 → 直接放行            │
+   │ 2 同帧多路配额（最多 2 路，A10 撑不住更多）│
+   │ 3 S3LightFeed.pump()  ← drain shm        │
+   │ 4 S3Metadata.extract  ← attachments 里的  │
+   │   ISO / 曝光 / AWB                        │
+   │ 5 S3FaceMask.update   ← Vision，每 4 帧   │
+   │ 6 取源帧 + 等比填充/旋转/镜像             │
+   │ 7 S3Photometry.lightForPTS                │
+   │    → [PTS−曝光, PTS] 积分平均              │
+   │ 8 S3Illumination.render（mask 按 maskID 缓存）
+   │ 9 CIContext → 原 imageBuffer（原地）      │
+   │10 记耗时 → 30 帧评估一次档位              │
+   └──────────────────────────────────────────┘
+                                             │
+                                             ▼
+                                   %orig(sampleBuffer) 原样转发
 ```
 
 ---
 
-## 四、性能档位矩阵
+## 五、性能档位矩阵
 
 档位是架构的一等公民。所有"要不要做这一步"的判断集中在 `S3TierProfileFor()`，不散落到各模块。
 
@@ -239,7 +269,7 @@ avg < budget × 0.55 连续两窗 → 升一档，锁 90 帧
 
 ---
 
-## 五、功能开关表
+## 六、功能开关表
 
 `/var/mobile/Library/Preferences/com.lead.s3cam.plist`
 
@@ -268,7 +298,7 @@ avg < budget × 0.55 连续两窗 → 升一档，锁 90 帧
 
 ---
 
-## 六、部署路径
+## 七、部署路径
 
 ### 1) Dopamine-roothide（A12+，arm64e）
 
@@ -329,7 +359,7 @@ make package FINALPACKAGE=1
 
 ---
 
-## 七、iOS 15 兼容性巡检结果
+## 八、兼容性巡检
 
 | API | 最低版本 | 处理 |
 | --- | --- | --- |
@@ -348,7 +378,7 @@ make package FINALPACKAGE=1
 
 ---
 
-## 八、已知限制（写在前面，不藏）
+## 九、已知限制
 
 - **iPhone 7 跑不了 Dopamine**。A10 没有 PAC，Dopamine / Dopamine-roothide 都要求 A12+。
   iPhone 7 想上 roothide 布局只能走 roothide Bootstrap（TrollStore 半越狱）。
