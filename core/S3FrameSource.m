@@ -129,7 +129,7 @@
     if (_itemOut && _player) {
         CMTime t = [_itemOut itemTimeForHostTime:CACurrentMediaTime()];
         if ([_itemOut hasNewPixelBufferForItemTime:t]) {
-            pb = [_itemOut copyPixelBufferForItemTime:t itemTime:NULL];
+            pb = [_itemOut copyPixelBufferForItemTime:t itemTimeForDisplay:NULL];
         }
         if (!pb && _player.rate == 0.0f &&
             _player.currentItem.status == AVPlayerItemStatusReadyToPlay) {
