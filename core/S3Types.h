@@ -23,8 +23,14 @@
 #define S3Log(fmt, ...) \
     do { if (__builtin_expect(s3_log_enabled(), 0)) NSLog(@"[S3Cam] " fmt, ##__VA_ARGS__); } while (0)
 
-/// 定义在 Tweak.xm；读 plist 的 Verbose 字段
+/// 定义在各自的 tweak 入口；读 plist 的 Verbose 字段
+#ifdef __cplusplus
+extern "C" {
+#endif
 FOUNDATION_EXPORT BOOL s3_log_enabled(void);
+#ifdef __cplusplus
+}
+#endif
 
 #pragma mark - 线性化
 

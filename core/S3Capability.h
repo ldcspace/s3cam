@@ -30,6 +30,11 @@ typedef NS_ENUM(NSInteger, S3JBType) {
     S3JBTypeTrollStore = 3,   // 无越狱，仅 TrollStore 注入单 App
 };
 
+// .xm 会按 C++ 编译，这些 C 函数必须 extern "C"，否则链接时找不到。
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 FOUNDATION_EXPORT S3JBType S3DetectJBType(void);
 
 /// 解析越狱路径。rootful 原样返回；rootless 加 /var/jb 前缀；
@@ -38,6 +43,10 @@ FOUNDATION_EXPORT NSString *S3JBPath(NSString *path);
 
 /// 跨进程可写目录：/var/mobile/Library/Preferences → /var/tmp → 本进程 tmp
 FOUNDATION_EXPORT NSString *S3SharedWritableDir(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 /// 档位对应的行为矩阵，集中在这里，别散落到各个模块里
 typedef struct {
@@ -52,7 +61,17 @@ typedef struct {
     int  maskRefreshEvery; // mask 每几帧重算一次
 } S3TierProfile;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 FOUNDATION_EXPORT S3TierProfile S3TierProfileFor(S3PerfTier tier);
+
+#ifdef __cplusplus
+}
+#endif
+
+
 
 @interface S3Capability : NSObject
 

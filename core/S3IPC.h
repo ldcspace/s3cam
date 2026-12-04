@@ -22,6 +22,12 @@
 #define S3_SHM_MAGIC 0x53334341u   /* "S3CA" */
 #define S3_RING_CAP  64            /* 64 × 33ms ≈ 2.1s 历史，够任何相位窗口 */
 
+// .xm 文件会被 Logos 当 C++ 编译，C 函数必须显式 extern "C"，
+// 否则按 C++ 规则 mangling，链接阶段找不到 S3IPC.m 里的 C 符号。
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     uint64_t hostTime;     /* mach_absolute_time */
     float r, g, b;         /* 线性光 */
@@ -49,5 +55,9 @@ BOOL S3ShmOpenReader(void);
 /// 把 writeCount 之后的新样本追加到 out，返回读取条数。
 /// lastCount 是调用方的游标，函数会把它推进到当前 writeCount。
 uint32_t S3ShmDrain(S3SharedEntry *out, uint32_t maxOut, uint64_t *lastCount);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* S3IPC_h */

@@ -19,7 +19,6 @@
 #import "core/S3Capability.h"
 #import "core/S3ScreenProbe.h"
 #import "core/S3IPC.h"
-#import "core/S3Illumination.h"
 #import "core/S3Menu.h"
 
 static volatile BOOL gS3Verbose = NO;
@@ -118,7 +117,6 @@ static S3ScreenPublisher *gPublisher = nil;
 
         [[S3ScreenProbe shared] setEnabled:YES];
         [[S3ScreenProbe shared] start];
-        [[S3Illumination shared] invalidateCaches];
 
         gPublisher = [S3ScreenPublisher new];
         [gPublisher start];
