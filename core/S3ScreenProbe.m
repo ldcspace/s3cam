@@ -208,7 +208,7 @@ static BOOL S3ColorComponents(CGColorRef cg, float *r, float *g, float *b, float
 
         if (cov > 0.02f) {
             float cr, cg, cb, ca;
-            BOOL got = S3ColorComponents((__bridge CGColorRef)p.backgroundColor, &cr, &cg, &cb, &ca);
+            BOOL got = S3ColorComponents(p.backgroundColor, &cr, &cg, &cb, &ca);
 
             // 渐变层：取中点色（活体 SDK 做软过渡常用 CAGradientLayer）
             if (!got && [p isKindOfClass:[CAGradientLayer class]]) {

@@ -5,18 +5,31 @@
 #import "S3FramebufferProbe.h"
 #import "S3IPC.h"
 #import "S3Types.h"
-#import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <mach/mach_time.h>
 #include <dlfcn.h>
+
+// IOSurface 在 iOS SDK 里没有公开头文件（只有 tbd），
+// 越狱 tweak 的标准做法是自己声明用到的那几个符号。
+typedef struct __IOSurface *S3IOSurfaceRef;
+
+extern int      IOSurfaceLock(S3IOSurfaceRef buffer, uint32_t options, uint32_t *seed);
+extern int      IOSurfaceUnlock(S3IOSurfaceRef buffer, uint32_t options, uint32_t *seed);
+extern size_t   IOSurfaceGetWidth(S3IOSurfaceRef buffer);
+extern size_t   IOSurfaceGetHeight(S3IOSurfaceRef buffer);
+extern uint32_t IOSurfaceGetPixelFormat(S3IOSurfaceRef buffer);
+extern void    *IOSurfaceGetBaseAddress(S3IOSurfaceRef buffer);
+extern size_t   IOSurfaceGetBytesPerRow(S3IOSurfaceRef buffer);
+
+#define S3_IOSURFACE_LOCK_READONLY 0x00000001u
 
 #pragma mark - 私有符号
 
 typedef void *S3Conn;
 
 typedef kern_return_t (*S3OpenFn)(io_service_t service, mach_port_t task, uint32_t type, S3Conn *conn);
-typedef kern_return_t (*S3GetSurfaceFn)(S3Conn conn, int layer_id, IOSurfaceRef *surf);
+typedef kern_return_t (*S3GetSurfaceFn)(S3Conn conn, int layer_id, S3IOSurfaceRef *surf);
 typedef kern_return_t (*S3SwapBeginFn)(S3Conn conn, uint32_t *token);
 typedef kern_return_t (*S3SwapEndFn)(S3Conn conn);
 
@@ -167,7 +180,7 @@ static BOOL S3HistDominant(S3Histogram *h, float *r, float *g, float *b, float *
 }
 
 - (void)_tick:(CADisplayLink *)link {
-    IOSurfaceRef surf = NULL;
+    S3IOSurfaceRef surf = NULL;
     uint32_t token = 0;
     BOOL swapped = NO;
 
@@ -185,12 +198,12 @@ static BOOL S3HistDominant(S3Histogram *h, float *r, float *g, float *b, float *
     }
     _missStreak = 0;
 
-    OSType pf = IOSurfaceGetPixelFormat(surf);
+    uint32_t pf = IOSurfaceGetPixelFormat(surf);
     size_t w = IOSurfaceGetWidth(surf);
     size_t h = IOSurfaceGetHeight(surf);
     if (w < 16 || h < 16) { CFRelease(surf); return; }
 
-    if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) != 0) {
+    if (IOSurfaceLock(surf, S3_IOSURFACE_LOCK_READONLY, NULL) != 0) {
         CFRelease(surf);
         return;
     }
@@ -216,7 +229,7 @@ static BOOL S3HistDominant(S3Histogram *h, float *r, float *g, float *b, float *
             }
         }
     }
-    IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
+    IOSurfaceUnlock(surf, S3_IOSURFACE_LOCK_READONLY, NULL);
     CFRelease(surf);
 
     float r = 0, g = 0, b = 0, ratio = 0;

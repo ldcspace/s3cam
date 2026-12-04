@@ -13,7 +13,7 @@
 #   跑不了 Dopamine —— 那个位置只能由 roothide Bootstrap（TrollStore）顶。
 #   所以这里出双架构，一份源码覆盖两种设备。
 
-TARGET := iphone:clang:latest:15.0
+TARGET := iphone:clang:16.5:15.0
 ARCHS = arm64 arm64e
 
 INSTALL_TARGET_PROCESSES = Camera SpringBoard
