@@ -9,6 +9,8 @@
 #import <UIKit/UIKit.h>
 #import <mach/mach_time.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
 
 // IOSurface 在 iOS SDK 里没有公开头文件（只有 tbd），
 // 越狱 tweak 的标准做法是自己声明用到的那几个符号。
@@ -28,7 +30,7 @@ extern size_t   IOSurfaceGetBytesPerRow(S3IOSurfaceRef buffer);
 
 typedef void *S3Conn;
 
-typedef kern_return_t (*S3OpenFn)(io_service_t service, mach_port_t task, uint32_t type, S3Conn *conn);
+typedef kern_return_t (*S3OpenFn)(uint32_t service, mach_port_t task, uint32_t type, S3Conn *conn);
 typedef kern_return_t (*S3GetSurfaceFn)(S3Conn conn, int layer_id, S3IOSurfaceRef *surf);
 typedef kern_return_t (*S3SwapBeginFn)(S3Conn conn, uint32_t *token);
 typedef kern_return_t (*S3SwapEndFn)(S3Conn conn);
@@ -201,10 +203,10 @@ static BOOL S3HistDominant(S3Histogram *h, float *r, float *g, float *b, float *
     uint32_t pf = IOSurfaceGetPixelFormat(surf);
     size_t w = IOSurfaceGetWidth(surf);
     size_t h = IOSurfaceGetHeight(surf);
-    if (w < 16 || h < 16) { CFRelease(surf); return; }
+    if (w < 16 || h < 16) { CFRelease((CFTypeRef)surf); return; }
 
     if (IOSurfaceLock(surf, S3_IOSURFACE_LOCK_READONLY, NULL) != 0) {
-        CFRelease(surf);
+        CFRelease((CFTypeRef)surf);
         return;
     }
 
@@ -230,7 +232,7 @@ static BOOL S3HistDominant(S3Histogram *h, float *r, float *g, float *b, float *
         }
     }
     IOSurfaceUnlock(surf, S3_IOSURFACE_LOCK_READONLY, NULL);
-    CFRelease(surf);
+    CFRelease((CFTypeRef)surf);
 
     float r = 0, g = 0, b = 0, ratio = 0;
     if (!S3HistDominant(&_hist, &r, &g, &b, &ratio)) return;
