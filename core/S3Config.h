@@ -37,6 +37,11 @@ FOUNDATION_EXPORT NSString *S3ConfigPathValue(void);
 // 调试
 @property (nonatomic, assign) BOOL verboseLog;
 
+// 人脸检测用的图像方向（CGImagePropertyOrientation）。
+// mediaserverd 里拿到的是传感器原始方向，前置竖屏通常是 6 (Right)。
+// 检测不到人脸时先把这里 0~7 挨个试。
+@property (nonatomic, assign) NSInteger faceOrientation;
+
 // 性能档位：-1 = 自适应（默认），0 = Lite，1 = Balanced，2 = Full
 @property (nonatomic, assign) NSInteger pinnedTier;
 

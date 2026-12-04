@@ -13,6 +13,13 @@
     NSUInteger _missCount;
 }
 
++ (instancetype)shared {
+    static S3FaceMask *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [S3FaceMask new]; });
+    return s;
+}
+
 - (instancetype)init {
     if ((self = [super init])) {
         _req = [VNDetectFaceRectanglesRequest new];

@@ -2,8 +2,8 @@ Package: com.lead.s3cam
 Name: S3Cam
 Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: Camera injection with tri-color liveness response. Replaces the camera feed with local video or HLS stream, and modulates the injected frame's illumination in real time according to the screen's RGB challenge sequence.
+Description: System-level camera injection with tri-color liveness response. Hooks BWNodeOutput in mediaserverd to overwrite capture frames in place, and modulates illumination according to the screen's RGB challenge sequence.
 Maintainer: lead
 Author: lead
 Section: Tweaks
-Depends: firmware (>= 15.0), mobilesubstrate | ellekit, preferenceloader
+Depends: firmware (>= 15.0), mobilesubstrate | ellekit

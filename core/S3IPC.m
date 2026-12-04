@@ -11,12 +11,12 @@
 #include <string.h>
 #include <errno.h>
 
-static S3SharedLight *gMap = NULL;
+static S3SharedRing *gRing = NULL;
 static int gFD = -1;
-static BOOL gIsWriter = NO;
 
 static BOOL S3ShmAttach(BOOL write) {
-    if (gMap) { gIsWriter = write; return YES; }
+    if (gRing) return YES;
+
     int flags = write ? (O_CREAT | O_RDWR) : O_RDWR;
     gFD = shm_open(S3_SHM_NAME, flags, 0666);
     if (gFD < 0 && write) {
@@ -31,76 +31,77 @@ static BOOL S3ShmAttach(BOOL write) {
 
     if (write) {
         struct stat st;
-        if (fstat(gFD, &st) == 0 && st.st_size < (off_t)sizeof(S3SharedLight)) {
-            if (ftruncate(gFD, sizeof(S3SharedLight)) != 0) { /* 忽略 */ }
+        if (fstat(gFD, &st) == 0 && st.st_size < (off_t)sizeof(S3SharedRing)) {
+            (void)ftruncate(gFD, sizeof(S3SharedRing));
         }
     }
 
-    void *p = mmap(NULL, sizeof(S3SharedLight), PROT_READ | PROT_WRITE, MAP_SHARED, gFD, 0);
-    if (p == MAP_FAILED) { close(gFD); gFD = -1; return NO; }
-
-    gMap = (S3SharedLight *)p;
-    gIsWriter = write;
+    void *p = mmap(NULL, sizeof(S3SharedRing), PROT_READ | PROT_WRITE, MAP_SHARED, gFD, 0);
+    if (p == MAP_FAILED) {
+        close(gFD);
+        gFD = -1;
+        return NO;
+    }
+    gRing = (S3SharedRing *)p;
 
     if (write) {
-        memset(gMap, 0, sizeof(S3SharedLight));
-        gMap->magic = S3_SHM_MAGIC;
+        memset(gRing, 0, sizeof(S3SharedRing));
+        gRing->magic = S3_SHM_MAGIC;
+        gRing->capacity = S3_RING_CAP;
+        gRing->writeCount = 0;
     }
     return YES;
 }
 
+#pragma mark - 写端
+
 BOOL S3ShmOpenWriter(void) {
-    return S3ShmAttach(YES) && gMap && gMap->magic == S3_SHM_MAGIC;
+    if (!S3ShmAttach(YES)) return NO;
+    if (gRing->magic != S3_SHM_MAGIC) {
+        gRing->magic = S3_SHM_MAGIC;
+        gRing->capacity = S3_RING_CAP;
+    }
+    return YES;
 }
 
-void S3ShmPublish(S3SharedLight s) {
-    if (!gMap) return;
-    // 写前 seq 置奇数（写入中），写完整 sizeof 后再恢复偶数
-    gMap->seq = gMap->seq + 1;
-    __sync_synchronize();
-    gMap->hostTime   = s.hostTime;
-    gMap->r          = s.r;
-    gMap->g          = s.g;
-    gMap->b          = s.b;
-    gMap->brightness = s.brightness;
-    gMap->confidence = s.confidence;
-    gMap->frames     = s.frames;
-    __sync_synchronize();
-    gMap->seq = gMap->seq + 1;
+void S3ShmPublishEntry(S3SharedEntry e) {
+    if (!gRing || gRing->magic != S3_SHM_MAGIC) return;
+    uint64_t n = gRing->writeCount;
+    gRing->entries[n % S3_RING_CAP] = e;
+    __sync_synchronize();          // 条目先落地，再推进计数
+    gRing->writeCount = n + 1;
 }
 
 void S3ShmCloseWriter(void) {
-    if (gMap) { munmap(gMap, sizeof(S3SharedLight)); gMap = NULL; }
+    if (gRing) { munmap(gRing, sizeof(S3SharedRing)); gRing = NULL; }
     if (gFD >= 0) { close(gFD); gFD = -1; }
 }
 
-BOOL S3ShmRead(S3SharedLight *out) {
-    if (!out) return NO;
-    if (!gMap) {
-        if (!S3ShmAttach(NO)) return NO;
+#pragma mark - 读端
+
+BOOL S3ShmOpenReader(void) {
+    return S3ShmAttach(NO);
+}
+
+uint32_t S3ShmDrain(S3SharedEntry *out, uint32_t maxOut, uint64_t *lastCount) {
+    if (!gRing || !out || !lastCount) return 0;
+    if (gRing->magic != S3_SHM_MAGIC) return 0;
+
+    uint64_t w = gRing->writeCount;     // 一次读，后面都用这个快照
+    if (w == 0) return 0;
+
+    uint64_t from = *lastCount;
+    if (from > w) { from = w; }                                  // 写端重启过
+    uint64_t oldest = (w > S3_RING_CAP) ? (w - S3_RING_CAP) : 0;
+    if (from < oldest) from = oldest;                            // 追不上就跳，别读脏
+
+    uint32_t n = 0;
+    for (uint64_t i = from; i < w && n < maxOut; i++) {
+        S3SharedEntry e = gRing->entries[i % S3_RING_CAP];
+        // 时间戳必须是合理值，写端半途写入的尾巴会被这里滤掉
+        if (e.hostTime == 0 || e.confidence < 0.0f || e.confidence > 1.01f) continue;
+        out[n++] = e;
     }
-    if (!gMap || gMap->magic != S3_SHM_MAGIC) return NO;
-
-    uint32_t s1 = gMap->seq;
-    if (s1 == 0 || (s1 & 1u)) return NO;   // 从没写过，或正在写
-    __sync_synchronize();
-
-    S3SharedLight tmp;
-    tmp.magic      = gMap->magic;
-    tmp.seq        = s1;
-    tmp.hostTime   = gMap->hostTime;
-    tmp.r          = gMap->r;
-    tmp.g          = gMap->g;
-    tmp.b          = gMap->b;
-    tmp.brightness = gMap->brightness;
-    tmp.confidence = gMap->confidence;
-    tmp.frames     = gMap->frames;
-    tmp.pad        = 0;
-
-    __sync_synchronize();
-    uint32_t s2 = gMap->seq;
-    if (s1 != s2) return NO;               // 读期间被写，丢弃
-
-    *out = tmp;
-    return YES;
+    *lastCount = w;
+    return n;
 }

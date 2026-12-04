@@ -3,7 +3,7 @@
 //
 
 #import "S3Photometry.h"
-#import "S3ScreenProbe.h"
+#import "S3LightFeed.h"
 #import "S3Config.h"
 #import <mach/mach_time.h>
 #import <os/lock.h>
@@ -101,7 +101,7 @@ static uint64_t S3HostTicksFromCMTime(CMTime t) {
     uint64_t t1 = (t > latencyTicks) ? (t - latencyTicks) : t;
     uint64_t t0 = (t1 > integrationTicks) ? (t1 - integrationTicks) : 0;
 
-    S3LightSample s = [[S3ScreenProbe shared] averageFrom:t0 to:t1];
+    S3LightSample s = [[S3LightFeed shared] averageFrom:t0 to:t1];
     s.hostTime = t1;
     if (s.confidence < 0.02f) {
         // 完全拿不到屏幕信息：当作没有三色挑战（App 只是普通取景）
@@ -163,6 +163,38 @@ static uint64_t S3HostTicksFromCMTime(CMTime t) {
     } @catch (__unused NSException *e) {
         // 某些设备/模式读这些属性会抛，忽略
     }
+}
+
+/// mediaserverd 侧：ISP 值来自 CMSampleBuffer attachments
+- (void)noteMetadataISO:(float)iso
+               duration:(float)durationMs
+                   awbR:(float)awbR
+                   awbB:(float)awbB
+                 didHit:(BOOL)didHit {
+    if (!didHit) return;
+
+    os_unfair_lock_lock(&_lock);
+    if (durationMs > 0.05f && durationMs < 1000.0f) {
+        if (_isp.durationRefMs <= 0.0f) _isp.durationRefMs = durationMs;
+        _isp.durationMs = durationMs;
+    }
+    if (iso > 0.1f && iso < 100000.0f) {
+        if (_isp.isoRef <= 0.0f) _isp.isoRef = iso;
+        _isp.iso = iso;
+    }
+    if (awbR > 0.01f && awbB > 0.01f) {
+        if (!_isp.valid) {
+            _isp.awbRRef = awbR;
+            _isp.awbBRef = awbB;
+            _isp.awbR = awbR;
+            _isp.awbB = awbB;
+            _isp.valid = YES;
+        } else {
+            _isp.awbR = awbR;
+            _isp.awbB = awbB;
+        }
+    }
+    os_unfair_lock_unlock(&_lock);
 }
 
 - (void)resetBaseline {

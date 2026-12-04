@@ -10,6 +10,8 @@
 
 @interface S3FaceMask : NSObject
 
++ (instancetype)shared;
+
 @property (nonatomic, assign) BOOL enabled;
 
 /// 归一化人脸框（Vision 坐标系：原点左下，0..1）。无脸时返回 CGRectNull。

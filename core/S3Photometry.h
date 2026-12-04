@@ -44,8 +44,15 @@
 - (void)noteExposureDuration:(CMTime)duration ISO:(float)iso;
 - (void)noteExposureTargetBias:(float)bias;
 
-/// 把某个 AVCaptureDevice 的当前 ISP 状态拉一次（每帧调用，成本很低）
+/// 把某个 AVCaptureDevice 的当前 ISP 状态拉一次（App 侧用，每帧调用成本很低）
 - (void)sampleDeviceState:(AVCaptureDevice *)device;
+
+/// mediaserverd 侧用：从 CMSampleBuffer 的 attachments 提取到的 ISP 值喂进来
+- (void)noteMetadataISO:(float)iso
+               duration:(float)durationMs
+                   awbR:(float)awbR
+                   awbB:(float)awbB
+                 didHit:(BOOL)didHit;
 
 /// 重新标定基准（切换镜头 / 重新开流时调）
 - (void)resetBaseline;
