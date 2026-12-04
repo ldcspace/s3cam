@@ -1,0 +1,22 @@
+# Theos
+.theos/
+packages/
+build/
+*.deb
+
+# 编译中间产物
+*.o
+*.dylib
+*.dSYM/
+obj/
+_layout/
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.vscode/
+*.swp
+
+# Python（tools/phase_model.py 的缓存）
+__pycache__/
+*.pyc

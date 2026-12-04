@@ -1,0 +1,26 @@
+{
+    Filter = {
+        Bundles = (
+            "com.apple.springboard",
+            "com.apple.camera",
+            "com.apple.MobileSMS",
+            "com.apple.FaceTime",
+            "com.apple.mobileslideshow",
+            "com.tencent.xin",
+            "com.tencent.mqq",
+            "com.ss.iphone.ugc.Aweme",
+            "com.smile.gifmaker",
+            "com.burbn.instagram",
+            "com.zhiliaoapp.musically",
+            "com.toyopagroup.picaboo",
+            "com.alibaba.aliexpresshd",
+            "com.bankcomm.Bankcomm",
+            "com.icbc.mobile",
+            "com.chinamworld.main",
+            "com.cmbchina.MPApp",
+            "com.unionpay.chsp",
+            "cmb.pb",
+            "com.antfortune.wealth"
+        );
+    };
+}
