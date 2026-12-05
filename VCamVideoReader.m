@@ -18,6 +18,15 @@ static NSError *VCamVideoReaderError(VCamVideoReaderErrorCode code, NSString *me
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
+static NSError *VCamDescribeError(NSError *e, VCamVideoReaderErrorCode code, NSString *fallback) {
+    if (!e) return VCamVideoReaderError(code, fallback);
+    // AVFoundation 的通用失败只给 "The operation could not be completed."，
+    // 把 domain 和 code 一起带出来才能定位是解码器、XPC 还是文件问题。
+    NSString *msg = [NSString stringWithFormat:@"%@ [%@ %ld] %@",
+                     fallback, e.domain, (long)e.code, e.localizedDescription];
+    return VCamVideoReaderError(code, msg);
+}
+
 @implementation VCamVideoReader {
     AVURLAsset *_asset;
     AVAssetTrack *_videoTrack;
@@ -55,7 +64,7 @@ static NSError *VCamVideoReaderError(VCamVideoReaderErrorCode code, NSString *me
     NSError *readerError = nil;
     AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:_asset error:&readerError];
     if (!reader) {
-        if (error) *error = readerError ?: VCamVideoReaderError(VCamVideoReaderErrorStartFailed, @"Could not create the video reader.");
+        if (error) *error = VCamDescribeError(readerError, VCamVideoReaderErrorStartFailed, @"Could not create the video reader.");
         return NO;
     }
 
@@ -72,7 +81,7 @@ static NSError *VCamVideoReaderError(VCamVideoReaderErrorCode code, NSString *me
     output.alwaysCopiesSampleData = NO;
     [reader addOutput:output];
     if (![reader startReading]) {
-        if (error) *error = reader.error ?: VCamVideoReaderError(VCamVideoReaderErrorStartFailed, @"Could not start decoding the video.");
+        if (error) *error = VCamDescribeError(reader.error, VCamVideoReaderErrorStartFailed, @"Could not start decoding the video.");
         return NO;
     }
 
@@ -116,7 +125,7 @@ static NSError *VCamVideoReaderError(VCamVideoReaderErrorCode code, NSString *me
         } else {
             NSString *message = [NSString stringWithFormat:@"Video decoding stopped unexpectedly (status %ld).",
                                  (long)_reader.status];
-            readError = _reader.error ?: VCamVideoReaderError(VCamVideoReaderErrorReadFailed, message);
+            readError = VCamDescribeError(_reader.error, VCamVideoReaderErrorReadFailed, message);
         }
     }
 

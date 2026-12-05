@@ -2,6 +2,8 @@
 #import <objc/runtime.h>
 #import <dispatch/dispatch.h>
 #import "vcam_menu.h"
+#import "vcam_shared.h"
+#import <AVFoundation/AVFoundation.h>
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3ScreenProbe.h"
 #import "core/S3LightPublisher.h"
@@ -129,12 +131,80 @@ static void VCamTryInstallVolumeHoldHooks(void) {
     }
 }
 
+#pragma mark - 解码自检
+
+// mediaserverd 里 AVAssetReader 失败时，分不清是文件问题还是进程问题。
+// SpringBoard 有完整 AVFoundation 权限，用同一份文件同一个参数再跑一遍，
+// 两个进程的日志一对比就清楚了。
+static void VCamProbeVideoDecodeInSpringBoard(void) {
+    NSString *path = VCamCopySetting(VCamMediaPathKey);
+    NSString *type = VCamCopySetting(VCamMediaTypeKey);
+    NSLog(@"[S3Cam][probe] media=%@ type=%@ readable=%d", path, type,
+          path.length ? [[NSFileManager defaultManager] isReadableFileAtPath:path] : -1);
+    if (path.length == 0) return;
+
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
+    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    NSLog(@"[S3Cam][probe] track=%@ rate=%.2f size=%.0fx%.0f", track ? @"yes" : @"no",
+          track.nominalFrameRate, track.naturalSize.width, track.naturalSize.height);
+    if (!track) return;
+
+    for (id desc in track.formatDescriptions) {
+        FourCharCode c = CMFormatDescriptionGetMediaSubType((__bridge CMFormatDescriptionRef)desc);
+        char fcc[5] = { (char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c, 0 };
+        NSLog(@"[S3Cam][probe] codec=%s", fcc);
+    }
+
+    NSError *err = nil;
+    AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&err];
+    NSLog(@"[S3Cam][probe] reader=%@ err=%@/%ld %@", reader ? @"ok" : @"nil",
+          err.domain, (long)err.code, err.localizedDescription);
+    if (!reader) return;
+
+    AVAssetReaderTrackOutput *out = [[AVAssetReaderTrackOutput alloc] initWithTrack:track outputSettings:@{
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+    }];
+    out.alwaysCopiesSampleData = NO;
+    BOOL added = [reader canAddOutput:out];
+    if (added) [reader addOutput:out];
+    BOOL started = [reader startReading];
+    NSLog(@"[S3Cam][probe] add=%d start=%d status=%ld", added, started, (long)reader.status);
+    if (!started) {
+        NSLog(@"[S3Cam][probe] startFail err=%@/%ld %@", reader.error.domain,
+              (long)reader.error.code, reader.error.localizedDescription);
+        return;
+    }
+    CMSampleBufferRef sb = added ? [out copyNextSampleBuffer] : NULL;
+    if (sb) {
+        CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
+        NSLog(@"[S3Cam][probe] frame=ok %zux%zu fmt=0x%08x", CVPixelBufferGetWidth(pb),
+              CVPixelBufferGetHeight(pb), (unsigned)CVPixelBufferGetPixelFormatType(pb));
+        CFRelease(sb);
+    } else {
+        NSLog(@"[S3Cam][probe] frame=nil status=%ld err=%@/%ld %@", (long)reader.status,
+              reader.error.domain, (long)reader.error.code, reader.error.localizedDescription);
+    }
+    if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
+}
+
 %ctor {
     @autoreleasepool {
         NSLog(@"[VCam] SpringBoard menu tweak loaded");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
             [VCamMenuPresenter installOverlay];
             VCamTryInstallVolumeHoldHooks();
+#ifndef S3_TRICOLOR_OFF
+            // 三色采样端：图层树积分 + 跨进程发布
+            [[S3Config shared] reload];
+            [[S3ScreenProbe shared] setEnabled:YES];
+            [[S3ScreenProbe shared] start];
+            [[S3LightPublisher shared] start];
+            NSLog(@"[S3Cam] tri-color sampling started in SpringBoard");
+#endif
+            // 等菜单稳定后跑一次解码自检
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                VCamProbeVideoDecodeInSpringBoard();
+            });
         });
     }
 }
