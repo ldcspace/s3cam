@@ -19,6 +19,10 @@
 #import <Foundation/Foundation.h>
 #include <stdint.h>
 
+/// JPEG 序列目录（SpringBoard 展开，mediaserverd 读取）。
+/// 放在这一对文件里，是因为两边的 tweak 都链接 S3VideoIPC。
+FOUNDATION_EXPORT NSString *const S3FrameStoreDir;
+
 #define S3_VIDEO_SHM_NAME  "/s3cam_video"
 #define S3_VIDEO_SHM_MAGIC 0x53335644u          /* "S3VD" */
 #define S3_VIDEO_MAX_W     640

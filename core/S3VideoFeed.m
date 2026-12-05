@@ -8,8 +8,6 @@
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 
-NSString *const S3FrameStoreDir = @"/tmp/VCamFrames";
-
 #define S3_FEED_MAX_W   720
 #define S3_FEED_MAX_FPS 30.0
 #define S3_FEED_QUALITY 0.62

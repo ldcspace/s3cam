@@ -22,6 +22,8 @@ static NSString *S3VideoFallbackPath(void) {
     return @"/tmp/.s3cam_video.bin";
 }
 
+NSString *const S3FrameStoreDir = @"/tmp/VCamFrames";
+
 static S3VideoShm *gVideo = NULL;
 static int gVideoFD = -1;
 

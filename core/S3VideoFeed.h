@@ -12,8 +12,8 @@
 //
 
 #import <Foundation/Foundation.h>
+#import "S3VideoIPC.h"
 
-extern NSString *const S3FrameStoreDir;      // /tmp/VCamFrames
 
 @interface S3VideoFeed : NSObject
 
