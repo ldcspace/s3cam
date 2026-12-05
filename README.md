@@ -160,3 +160,24 @@ python verify/phase_model.py
   `locked` 模式下 hook setter。两条都接了，日志里能看到实际值。
 - **不要 hook App 自己合成全屏层的 Metal view**——会踩到 App 的渲染线程。
   用 SpringBoard 侧帧缓冲，进程隔离。
+
+
+---
+
+## 视频注入的两条路（1.4.0）
+
+视频解码在 mediaserverd 里一律失败（AVFoundationErrorDomain -11800），
+所以视频这条路不再依赖它，改由 JPEG 序列提供画面：
+
+| | 谁生成 | 目录 | 说明 |
+| --- | --- | --- | --- |
+| 内部展开 | SpringBoard 解码 | /var/mobile/Library/Caches/com.lead.s3cam/frames | 选好素材后自动展开，约十几秒 |
+| 外部预置 | PC 上的 ffmpeg | /var/mobile/Media/VCamFrames | 设备解不了视频时用，**优先级更高** |
+
+两者都是 %05d.jpg 序列，mediaserverd 侧只用 ImageIO 逐帧读，没有任何解码器参与。
+
+设备能解码时什么都不用做；日志里 JPEG 序列 那行显示 rames 增长就说明在展开。
+设备解不了时，跑一次 	ools/make_frames.ps1，把目录拷进外部目录即可。
+
+序列按 30fps 展开是刻意的：15fps 在 30fps 采集下每帧会被用两次，
+连续两帧完全相同是可被检测的特征。

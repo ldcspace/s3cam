@@ -22,7 +22,22 @@ static NSString *S3VideoFallbackPath(void) {
     return @"/tmp/.s3cam_video.bin";
 }
 
-NSString *const S3FrameStoreDir = @"/tmp/VCamFrames";
+NSString *const S3FrameStoreDir   = @"/var/mobile/Library/Caches/com.lead.s3cam/frames";
+NSString *const S3ExternalFrameDir = @"/var/mobile/Media/VCamFrames";
+
+static NSUInteger S3CountJPEGs(NSString *dir) {
+    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+    NSUInteger n = 0;
+    for (NSString *f in files) if ([f hasSuffix:@".jpg"]) n++;
+    return n;
+}
+
+NSString *S3ActiveFrameDir(void) {
+    // 外部预置优先：用户既然手动放了序列，就说明设备那边解不出来，
+    // 这时候再去等内部展开没有意义。
+    if (S3CountJPEGs(S3ExternalFrameDir) > 0) return S3ExternalFrameDir;
+    return S3FrameStoreDir;
+}
 
 static S3VideoShm *gVideo = NULL;
 static int gVideoFD = -1;

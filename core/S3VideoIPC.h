@@ -19,9 +19,16 @@
 #import <Foundation/Foundation.h>
 #include <stdint.h>
 
-/// JPEG 序列目录（SpringBoard 展开，mediaserverd 读取）。
-/// 放在这一对文件里，是因为两边的 tweak 都链接 S3VideoIPC。
+/// 内部展开目录：SpringBoard 解码后写这里，mediaserverd 读。
+/// 放在 Caches 下而不是 /tmp —— /tmp 可能被系统清理，展开一次要十几秒。
 FOUNDATION_EXPORT NSString *const S3FrameStoreDir;
+
+/// 外部预置目录：PC 上用 ffmpeg 转好的序列直接放这里。
+/// 设备解不了视频时靠这条路，完全不依赖设备解码能力。
+FOUNDATION_EXPORT NSString *const S3ExternalFrameDir;
+
+/// 实际生效的目录：外部有帧就优先用外部，否则用内部展开的。
+FOUNDATION_EXPORT NSString *S3ActiveFrameDir(void);
 
 #define S3_VIDEO_SHM_NAME  "/s3cam_video"
 #define S3_VIDEO_SHM_MAGIC 0x53335644u          /* "S3VD" */

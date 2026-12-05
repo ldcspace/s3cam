@@ -37,8 +37,11 @@ static uint64_t   sApplied = 0;
 static CFAbsoluteTime sLastScan = 0;
 
 /// 数一次序列有多少帧。素材没变时不需要反复读目录。
+static NSString *sActiveDir = nil;
+
 static NSUInteger S3CountFrames(void) {
-    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:S3FrameStoreDir error:nil];
+    sActiveDir = S3ActiveFrameDir();
+    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sActiveDir error:nil];
     NSUInteger n = 0;
     for (NSString *f in files) if ([f hasSuffix:@".jpg"]) n++;
     return n;
@@ -47,8 +50,9 @@ static NSUInteger S3CountFrames(void) {
 NSString *S3RemoteVideoStatus(void) {
     char note[128] = {0};
     uint32_t state = S3VideoShmDecoderState(note, sizeof(note));
-    return [NSString stringWithFormat:@"seq=%lu applied=%llu state=%u note=%s",
-            (unsigned long)sFrames, (unsigned long long)sApplied, state, note];
+    NSString *src = [sActiveDir isEqualToString:S3ExternalFrameDir] ? @"external" : @"internal";
+    return [NSString stringWithFormat:@"seq=%lu src=%@ applied=%llu state=%u note=%s",
+            (unsigned long)sFrames, src, (unsigned long long)sApplied, state, note];
 }
 
 BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
@@ -79,7 +83,9 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     if (sT0 == 0) sT0 = now;
     NSUInteger idx = ((NSUInteger)((now - sT0) * S3_SEQ_FPS)) % sFrames;
 
-    NSString *file = [S3FrameStoreDir stringByAppendingPathComponent:
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (!sActiveDir) sActiveDir = S3ActiveFrameDir();
+    NSString *file = [sActiveDir stringByAppendingPathComponent:
                       [NSString stringWithFormat:@"%05lu.jpg", (unsigned long)idx]];
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
     if (!src) {
