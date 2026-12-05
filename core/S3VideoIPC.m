@@ -3,13 +3,24 @@
 //
 
 #import "S3VideoIPC.h"
-#import "S3Capability.h"
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
+
+// 不依赖 S3Capability：三色关掉时那个模块不参与编译。
+// 这里只需要一个两个进程都能写的目录。
+static NSString *S3VideoFallbackPath(void) {
+    NSArray *cands = @[@"/var/mobile/Library/Preferences", @"/var/tmp", @"/tmp"];
+    for (NSString *dir in cands) {
+        if (access(dir.fileSystemRepresentation, W_OK) == 0) {
+            return [dir stringByAppendingPathComponent:@".s3cam_video.bin"];
+        }
+    }
+    return @"/tmp/.s3cam_video.bin";
+}
 
 static S3VideoShm *gVideo = NULL;
 static int gVideoFD = -1;
@@ -20,7 +31,7 @@ static BOOL S3VideoAttach(BOOL write) {
     int flags = write ? (O_CREAT | O_RDWR) : O_RDWR;
     gVideoFD = shm_open(S3_VIDEO_SHM_NAME, flags, 0666);
     if (gVideoFD < 0 && write) {
-        NSString *alt = [S3SharedWritableDir() stringByAppendingPathComponent:@".s3cam_video.bin"];
+        NSString *alt = S3VideoFallbackPath();
         NSLog(@"[S3Cam] video shm_open failed (%d), fallback → %@", errno, alt);
         gVideoFD = open(alt.fileSystemRepresentation, O_CREAT | O_RDWR, 0666);
     }

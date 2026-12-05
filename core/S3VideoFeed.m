@@ -4,7 +4,6 @@
 
 #import "S3VideoFeed.h"
 #import "S3VideoIPC.h"
-#import "S3Capability.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import <CoreVideo/CoreVideo.h>
