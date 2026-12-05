@@ -64,6 +64,8 @@ NSString *S3ConfigPathValue(void) {
     // CGImagePropertyOrientation：1=Up 3=Down 6=Right 8=Left，前置竖屏常用 6
     self.faceOrientation = d[@"FaceOrientation"] ? [d[@"FaceOrientation"] integerValue] : 6;
 
+    self.autoShowMenu = d[@"AutoShowMenu"] ? [d[@"AutoShowMenu"] boolValue] : YES;
+
     // -1 = 自适应；0/1/2 = 钉死档位
     self.pinnedTier    = d[@"PinnedTier"]    ? [d[@"PinnedTier"] integerValue]   : -1;
 }

@@ -42,6 +42,9 @@ FOUNDATION_EXPORT NSString *S3ConfigPathValue(void);
 // 检测不到人脸时先把这里 0~7 挨个试。
 @property (nonatomic, assign) NSInteger faceOrientation;
 
+// 加载后自动弹一次面板。默认开，方便确认菜单侧是否活着；确认后关掉即可。
+@property (nonatomic, assign) BOOL autoShowMenu;
+
 // 性能档位：-1 = 自适应（默认），0 = Lite，1 = Balanced，2 = Full
 @property (nonatomic, assign) NSInteger pinnedTier;
 

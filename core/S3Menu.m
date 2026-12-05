@@ -45,12 +45,28 @@
 - (void)present {
     if (_win) { _win.hidden = NO; [self _startTimer]; return; }
 
+    // SpringBoard 的 connectedScenes 不止一个（CarPlay、外接显示器都在里面），
+    // 取第一个是错的。从 keyWindow 反查最稳，再退到 active 场景，最后才用 frame。
     UIWindowScene *scene = nil;
-    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
+    UIWindow *keyWin = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isKeyWindow) { keyWin = w; break; }
+    }
+    if (keyWin) scene = keyWin.windowScene;
+    if (!scene) {
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if ([s isKindOfClass:[UIWindowScene class]] &&
+                s.activationState == UISceneActivationStateForegroundActive) {
+                scene = (UIWindowScene *)s;
+                break;
+            }
+        }
     }
     if (scene) _win = [[UIWindow alloc] initWithWindowScene:scene];
     else       _win = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    NSLog(@"[S3Cam] menu window created, scene=%@ frame=%@",
+          scene ? NSStringFromClass([scene class]) : @"nil(fallback)",
+          NSStringFromCGRect(_win.bounds));
 
     _win.windowLevel = UIWindowLevelAlert + 1;
     _win.backgroundColor = [UIColor clearColor];

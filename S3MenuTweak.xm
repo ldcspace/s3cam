@@ -4,16 +4,22 @@
 //  这个进程干三件事：
 //    1) 采样屏幕光（S3ScreenProbe：图层树按面积×alpha 积分）
 //    2) 把样本写进共享内存环形缓冲，供 mediaserverd 的采集侧消费
-//    3) 提供三指双击面板
+//    3) 提供面板
 //
 //  为什么采样必须在 SpringBoard：
 //  mediaserverd 是无 UI 守护进程，没有 UIWindow 树可以遍历，也没有 CADisplayLink。
 //  屏幕这块"面光源"此刻打什么颜色，只有 UI 进程知道。
 //
+//  面板的四条入口（因为 UI 手势在 SpringBoard 里不一定抢得到事件）：
+//    · AutoShowMenu=1 时加载 3 秒后自动弹一次（默认开，用来确认它活着）
+//    · 三指/四指双击
+//    · Darwin 通知 com.lead.s3cam.menu（notifyutil -p 或 activator 都能发）
+//
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <notify.h>
 
 #import "core/S3Config.h"
 #import "core/S3Capability.h"
@@ -81,7 +87,18 @@ static uint64_t gPublishedCount = 0;
 
 static S3ScreenPublisher *gPublisher = nil;
 
-#pragma mark - 三指双击呼出面板
+#pragma mark - 面板入口
+
+#define S3_MENU_NOTIFY "com.lead.s3cam.menu"
+
+static void S3RegisterMenuNotification(void) {
+    static int token = 0;
+    notify_register_dispatch(S3_MENU_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
+        NSLog(@"[S3Cam] menu toggle via darwin notify");
+        [[S3Menu shared] toggle];
+    });
+    NSLog(@"[S3Cam] menu notify registered: %s", S3_MENU_NOTIFY);
+}
 
 %group S3MenuHooks
 
@@ -89,9 +106,12 @@ static S3ScreenPublisher *gPublisher = nil;
 - (void)sendEvent:(UIEvent *)event {
     if (event.type == UIEventTypeTouches) {
         NSSet *touches = [event allTouches];
+        // 三指或四指双击都收。系统会吃掉部分三指手势，四指一般能过。
         if (touches.count >= 3) {
             for (UITouch *t in touches) {
-                if (t.phase == UITouchPhaseEnded && t.tapCount == 2) {
+                if (t.phase == UITouchPhaseEnded && t.tapCount >= 2) {
+                    NSLog(@"[S3Cam] menu toggle via gesture (%lu fingers)",
+                          (unsigned long)touches.count);
                     [[S3Menu shared] toggle];
                     break;
                 }
@@ -122,5 +142,15 @@ static S3ScreenPublisher *gPublisher = nil;
         [gPublisher start];
 
         %init(S3MenuHooks);
+        S3RegisterMenuNotification();
+
+        // 默认自动弹一次：装完看不到菜单时，这一下能区分"tweak 没注入"和"手势抢不到"。
+        if (cfg.autoShowMenu) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                NSLog(@"[S3Cam] auto-showing menu (AutoShowMenu=1)");
+                [[S3Menu shared] present];
+            });
+        }
     }
 }
