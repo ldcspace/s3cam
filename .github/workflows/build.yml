@@ -75,15 +75,24 @@ jobs:
       - name: Set up GNU Make
         run: echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
 
+      # git 在 Windows 上不记录可执行位，checkout 出来的 postinst 是 0644，
+      # dpkg 打包后装包时不会执行 —— 那样 mediaserverd 就不会重启，
+      # 新 dylib 要等设备重启才生效。
+      - name: Prepare maintainer scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f layout/DEBIAN/postinst ]; then
+            chmod 0755 layout/DEBIAN/postinst
+            ls -l layout/DEBIAN/
+          fi
+
       - name: Show build mode
         shell: bash
         run: |
+          set -euo pipefail
           echo "TRICOLOR=$TRICOLOR"
-          if [ "$TRICOLOR" = "0" ]; then
-            echo "::notice::building plain vcam baseline (no tri-color)"
-          else
-            echo "::notice::building vcam + tri-color"
-          fi
+          grep -m1 '^Version:' control
 
       - name: Build rootless DEB
         shell: bash
@@ -114,6 +123,17 @@ jobs:
           else
             cp "$1" dist/s3cam-roothide.deb
           fi
+
+      - name: Verify postinst inside the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in dist/*.deb; do
+            echo "== $f =="
+            ar t "$f"
+            dpkg-deb -e "$f" /tmp/ctrl && ls -l /tmp/ctrl && grep -m1 '^Version:' /tmp/ctrl/control
+            rm -rf /tmp/ctrl
+          done
 
       - name: Upload DEB artifacts
         uses: actions/upload-artifact@v4

@@ -1,4 +1,7 @@
 #import "image_utils.h"
+
+// 每次构建换一个值，用来判断 mediaserverd 里的 dylib 到底有没有换新
+#define S3CAM_BUILD_STAMP @"1.2.0"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -115,6 +118,7 @@ static void VCamTryInstallCaptureHook(void) {
 
 %ctor {
     @autoreleasepool {
+        NSLog(@"[S3Cam] daemon loaded build=%@ pid=%d", S3CAM_BUILD_STAMP, getpid());
         VCamResetRuntimeStatus();
         VCamStartReplacementMedia();
         NSString *processName = NSProcessInfo.processInfo.processName;
