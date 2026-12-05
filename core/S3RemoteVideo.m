@@ -7,7 +7,6 @@
 //
 
 #import "S3RemoteVideo.h"
-#import "S3VideoFeed.h"
 #import "S3VideoIPC.h"
 #import "S3MediaGate.h"
 #import "vcam_shared.h"
