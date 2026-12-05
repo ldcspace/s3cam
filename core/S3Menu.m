@@ -16,6 +16,21 @@
 #define S3_PANEL_W 302.0
 #define S3_PANEL_H 430.0
 
+#pragma mark - 穿透窗口
+
+// 全屏 UIWindow 默认会把整块屏幕的触摸都吃掉，面板一开就没法操作底下的 App，
+// 只能按 Home 键。重写 hitTest：点在面板外就返回 nil，事件继续往下层 window 派发。
+@interface S3PassThroughWindow : UIWindow
+@end
+
+@implementation S3PassThroughWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self.rootViewController.view) return nil;   // 落在面板外
+    return hit;
+}
+@end
+
 @interface S3Menu () {
     UIWindow *_win;
     UILabel  *_status;
@@ -25,10 +40,13 @@
     UISlider *_fall;
     UISwitch *_tri;
     UISegmentedControl *_tier;
+    BOOL _presented;
 }
 @end
 
 @implementation S3Menu
+
+- (BOOL)isPresented { return _presented; }
 
 + (instancetype)shared {
     static S3Menu *s;
@@ -62,8 +80,8 @@
             }
         }
     }
-    if (scene) _win = [[UIWindow alloc] initWithWindowScene:scene];
-    else       _win = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    if (scene) _win = [[S3PassThroughWindow alloc] initWithWindowScene:scene];
+    else       _win = [[S3PassThroughWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     NSLog(@"[S3Cam] menu window created, scene=%@ frame=%@",
           scene ? NSStringFromClass([scene class]) : @"nil(fallback)",
           NSStringFromCGRect(_win.bounds));
@@ -137,6 +155,7 @@
 
     _win.rootViewController = vc;
     _win.hidden = NO;
+    _presented = YES;
     [self _startTimer];
 }
 
@@ -171,6 +190,7 @@
 - (void)dismiss {
     [_timer invalidate]; _timer = nil;
     _win.hidden = YES;
+    _presented = NO;
 }
 
 - (void)_startTimer {

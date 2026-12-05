@@ -110,12 +110,30 @@ static BOOL S3ColorComponents(CGColorRef cg, float *r, float *g, float *b, float
     UIApplication *app = [UIApplication sharedApplication];
     UIWindow *best = nil;
     CGFloat bestArea = 0;
+
     for (UIWindow *w in app.windows) {
         if (w.hidden || w.alpha < 0.01) continue;
+
+        // 关键：必须排除浮窗。面板挂在 Alert+1 上且是全屏 bounds，
+        // 不排掉的话它会被当成"面积最大的窗口"，采到的就是面板自己的黑色，
+        // 于是 screen 恒为 0/0/0 而 conf 却是 1.00。
+        if (w.windowLevel > UIWindowLevelNormal + 1) continue;
+        if ([NSStringFromClass([w class]) containsString:@"S3"]) continue;
+
         CGFloat a = w.bounds.size.width * w.bounds.size.height;
         if (a > bestArea) { bestArea = a; best = w; }
     }
-    return best ?: app.windows.firstObject;
+
+    if (!best) {
+        // 一个都没剩下时不要退回 firstObject —— 那多半还是浮窗，
+        // 宁可这一拍不采，让上层沿用上一次的有效值。
+        static BOOL warned = NO;
+        if (!warned) {
+            warned = YES;
+            NSLog(@"[S3Cam] no normal-level window found, sampling paused");
+        }
+    }
+    return best;
 }
 
 - (void)_scanWindows {

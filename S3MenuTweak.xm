@@ -61,6 +61,9 @@ static uint64_t gPublishedCount = 0;
 }
 
 - (void)_tick:(CADisplayLink *)link {
+    // 面板挡着屏幕时，采到的是面板本身而不是 App 的打光，直接停发。
+    if ([[S3Menu shared] isPresented]) return;
+
     S3LightSample s = [[S3ScreenProbe shared] currentSample];
     if (s.hostTime == 0 || s.hostTime == gLastPublishedHost) return;
     gLastPublishedHost = s.hostTime;

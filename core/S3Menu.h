@@ -9,5 +9,6 @@
 + (instancetype)shared;
 - (void)toggle;
 - (void)present;
+@property (nonatomic, readonly, getter=isPresented) BOOL presented;
 - (void)dismiss;
 @end
