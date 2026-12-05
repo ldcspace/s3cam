@@ -19,3 +19,13 @@ tools/re_*.py
 tools/machopy*.py
 tools/disasm*.py
 tools/xref.py
+
+# vcam 上游文件不入库 —— 基线由使用者提供
+Tweak.x
+Menu.x
+image_utils.*
+VCamVideoReader.*
+VCamPhotoBuffer.*
+vcam_shared.*
+vcam_menu.*
+menu_ui.m
