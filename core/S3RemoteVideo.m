@@ -51,6 +51,10 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     uint32_t w = 0, h = 0, row = 0;
     uint64_t host = 0;
     if (!S3VideoShmCopyLatest(sFrame, S3_VIDEO_MAX_BYTES, &w, &h, &row, &host, &sLastSeq)) {
+        static uint64_t missCount = 0;
+        if ((++missCount % 60) == 1) {
+            VCamSetRuntimeStatus(@"remoteVideo", S3RemoteVideoStatus());
+        }
         return NO;
     }
     if (w == 0 || h == 0 || row < w * 4) return NO;
@@ -88,6 +92,11 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     }
     CGColorSpaceRelease(cs);
 
+    // 每 30 帧把通道状态推到面板能看到的地方（runtime status 走 Darwin notify，
+    // 写太勤会拖慢采集回调，30 帧一次够用）
+    if (ok && (sApplied % 30) == 1) {
+        VCamSetRuntimeStatus(@"remoteVideo", S3RemoteVideoStatus());
+    }
     if (ok && ([VCamCopySetting(@"Verbose") boolValue] || NO) && (sApplied % 60) == 1) {
         NSLog(@"[S3Cam] remote video applied %llu frames (%ux%u)", (unsigned long long)sApplied, w, h);
     }

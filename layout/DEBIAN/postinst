@@ -1,9 +1,12 @@
 #!/bin/sh
-# mediaserverd is a long-lived daemon. `respring` only restarts SpringBoard,
-# so a freshly installed dylib does not reach mediaserverd until the next
-# device reboot. That is exactly how a rebuild looks like "nothing changed":
-# the log keeps showing the same PID and the same start time.
+# Do NOT kill SpringBoard here.
+# Sileo runs inside SpringBoard as a foreground app. Killing it tears down the
+# install transaction that is still in flight, dpkg leaves an unfinished lock
+# behind, and Sileo reports a broken/interrupted install on the next launch.
+#
+# mediaserverd is a different matter: dpkg does not depend on it, and it caches
+# the dylib image for the whole boot, so it has to be restarted or the new build
+# never loads. Killing it right here is safe and keeps the install atomic.
 killall -9 mediaserverd 2>/dev/null
-killall -9 SpringBoard 2>/dev/null
-sleep 1
+
 exit 0
