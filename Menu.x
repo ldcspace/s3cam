@@ -204,12 +204,12 @@ static void VCamSyncVideoFeed(void) {
         if (![path isEqualToString:sFeedPath]) {
             sFeedPath = [path copy];
             NSLog(@"[S3Cam] video feed start: %@", path.lastPathComponent);
-            [[S3VideoFeed shared] startWithPath:path];
+            [[S3VideoFeed shared] prepareWithPath:path];
         }
     } else if (sFeedPath) {
         sFeedPath = nil;
         NSLog(@"[S3Cam] video feed stop");
-        [[S3VideoFeed shared] stop];
+        [[S3VideoFeed shared] prepareWithPath:nil];
     }
 }
 
@@ -235,6 +235,9 @@ static void VCamSyncVideoFeed(void) {
             VCamSyncVideoFeed();
             [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *t) {
                 VCamSyncVideoFeed();
+                S3VideoFeed *f = [S3VideoFeed shared];
+                VCamSetRuntimeStatus(@"frameSeq", [NSString stringWithFormat:@"%@ ready=%d frames=%lu",
+                    f.diagnostic, f.ready, (unsigned long)f.frameCount]);
             }];
         });
     }
