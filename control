@@ -1,9 +1,11 @@
 Package: com.lead.s3cam
 Name: S3Cam
-Version: 1.0.0
+Version: 1.1.0
 Architecture: iphoneos-arm64
-Description: System-level camera injection with tri-color liveness response. Hooks BWNodeOutput in mediaserverd to overwrite capture frames in place, and modulates illumination according to the screen's RGB challenge sequence.
+Description: Virtual camera with tri-color liveness response. Replaces the camera feed with a photo or video (vcam baseline), then relights the injected frame according to the screen's RGB challenge sequence in real time.
 Maintainer: lead
 Author: lead
 Section: Tweaks
 Depends: firmware (>= 15.0), mobilesubstrate | ellekit
+Conflicts: com.tinysweet.vcamios
+Replaces: com.tinysweet.vcamios

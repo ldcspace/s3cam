@@ -1,11 +1,14 @@
-# S3Cam — 系统级相机注入 + 三色应答
+# S3Cam = vcam 的换帧能力 + 三色光照应答
 #
-# 两个 tweak，两个进程，各干一件事：
-#   S3Cam       → /usr/sbin/mediaserverd   采集帧原地覆盖（系统级，全 App 生效）
-#   S3CamMenu   → com.apple.springboard    屏幕光采样 + 共享内存发布 + 面板
+# 基线是 ldcspace/vCam-tinysweet（选图/选视频/移动缩放旋转/悬浮窗/音量键菜单），
+# 三色只做一件事：在 vcam 写好替换帧之后，按屏幕当前打的颜色把画面重新照亮。
+# 调用点就一行（Tweak.x:51），三色关掉时零开销。
 #
-# 部署路径：
-#   make package THEOS_PACKAGE_SCHEME=roothide    ← Dopamine-roothide / roothide Bootstrap
+#   S3Cam      → /usr/sbin/mediaserverd   换帧 + 三色光照
+#   S3CamMenu  → com.apple.springboard    菜单 + 屏幕光采样发布
+#
+# 部署：
+#   make package THEOS_PACKAGE_SCHEME=roothide    ← Dopamine-roothide / Bootstrap
 #   make package THEOS_PACKAGE_SCHEME=rootless    ← Dopamine 3.x / palera1n
 #   make package                                  ← checkra1n rootful
 
@@ -18,9 +21,13 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = S3Cam S3CamMenu
 
-# ── 采集侧：mediaserverd ───────────────────────────────────────────────
-# 只管"拿帧 → 对齐相位 → 渲染回原 buffer"，不碰 UI。
-S3Cam_FILES = S3Capture.xm \
+# ── 采集侧 ────────────────────────────────────────────────────────────
+S3Cam_FILES = Tweak.x \
+              image_utils.m \
+              VCamVideoReader.m \
+              VCamPhotoBuffer.m \
+              vcam_shared.m \
+              core/S3TriColor.m \
               core/S3Config.m \
               core/S3Capability.m \
               core/S3IPC.m \
@@ -28,32 +35,30 @@ S3Cam_FILES = S3Capture.xm \
               core/S3Metadata.m \
               core/S3Photometry.m \
               core/S3Illumination.m \
-              core/S3FaceMask.m \
-              core/S3FrameSource.m \
-              core/S3Pipeline.m
+              core/S3FaceMask.m
 
 S3Cam_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
-S3Cam_FRAMEWORKS = Foundation UIKit AVFoundation CoreMedia CoreVideo CoreImage \
-                   QuartzCore Accelerate Vision
+S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia \
+                   CoreImage ImageIO QuartzCore VideoToolbox Accelerate Vision
 
-# ── 菜单侧：SpringBoard ────────────────────────────────────────────────
-# 采样必须在有 UIWindow 的进程里做，mediaserverd 没有图层树可遍历。
-S3CamMenu_FILES = S3MenuTweak.xm \
+# ── 菜单侧 ────────────────────────────────────────────────────────────
+S3CamMenu_FILES = Menu.x \
+                  menu_ui.m \
+                  vcam_shared.m \
+                  core/S3ScreenProbe.m \
+                  core/S3LightPublisher.m \
+                  core/S3Menu.m \
                   core/S3Config.m \
                   core/S3Capability.m \
-                  core/S3IPC.m \
-                  core/S3ScreenProbe.m \
-                  core/S3Menu.m
+                  core/S3IPC.m
 
 S3CamMenu_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
-S3CamMenu_FRAMEWORKS = Foundation UIKit QuartzCore
+S3CamMenu_FRAMEWORKS = Foundation UIKit PhotosUI QuartzCore AVFoundation CoreMedia
 
 # ── roothide ──────────────────────────────────────────────────────────
-# jbroot() 走 dlsym 弱取（见 S3Capability.m），不硬链 libroothide，
-# 同一份二进制在 rootless / rootful 上也能跑。
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-S3Cam_CFLAGS     += -DROOTHIDE
-S3CamMenu_CFLAGS += -DROOTHIDE
+S3Cam_CFLAGS      += -DROOTHIDE
+S3CamMenu_CFLAGS  += -DROOTHIDE
 S3Cam_LDFLAGS     += -Xlinker -rpath -Xlinker @loader_path/.jbroot/Library/Frameworks
 S3CamMenu_LDFLAGS += -Xlinker -rpath -Xlinker @loader_path/.jbroot/Library/Frameworks
 endif

@@ -4,9 +4,10 @@
 <dict>
   <key>Filter</key>
   <dict>
-    <key>Bundles</key>
+    <key>Executables</key>
     <array>
-      <string>com.apple.springboard</string>
+      <string>SpringBoard</string>
+      <string>/System/Library/CoreServices/SpringBoard.app/SpringBoard</string>
     </array>
   </dict>
 </dict>
