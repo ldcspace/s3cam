@@ -68,9 +68,9 @@ static CVPixelBufferRef S3Dequeue(size_t w, size_t h, OSType fmt) {
 /// 同格式整块拷贝（plane 逐行，对齐 bytesPerRow）
 static void S3CopyBuffer(CVPixelBufferRef from, CVPixelBufferRef to) {
     if (!from || !to) return;
-    if (CVPixelBufferLockBaseAddress(from, kCVPixelBufferLockReadOnly) != kCVReturnSuccess) return;
+    if (CVPixelBufferLockBaseAddress(from, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
     if (CVPixelBufferLockBaseAddress(to, 0) != kCVReturnSuccess) {
-        CVPixelBufferUnlockBaseAddress(from, kCVPixelBufferLockReadOnly);
+        CVPixelBufferUnlockBaseAddress(from, kCVPixelBufferLock_ReadOnly);
         return;
     }
 
@@ -99,7 +99,7 @@ static void S3CopyBuffer(CVPixelBufferRef from, CVPixelBufferRef to) {
     }
 
     CVPixelBufferUnlockBaseAddress(to, 0);
-    CVPixelBufferUnlockBaseAddress(from, kCVPixelBufferLockReadOnly);
+    CVPixelBufferUnlockBaseAddress(from, kCVPixelBufferLock_ReadOnly);
 }
 
 BOOL S3TriColorHasRendered(void) { return sRendered; }
@@ -196,7 +196,7 @@ void S3ApplyTriColorToBuffer(CVPixelBufferRef pb, CMSampleBufferRef sb) {
         @try {
             [S3Context() render:outImg toCVPixelBuffer:scratch bounds:ext colorSpace:cs];
             S3CopyBuffer(scratch, pb);
-            @synchronized ([S3TriColor class]) { sRendered = YES; }
+            sRendered = YES;
         } @catch (NSException *e) {
             NSLog(@"[S3Cam] tri-color render threw: %@", e.reason);
         }
