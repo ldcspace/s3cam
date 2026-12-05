@@ -1,16 +1,12 @@
-# S3Cam = vcam（换帧）+ 三色劫持（光照应答）
+# S3Cam = vcam（换帧）+ 三色光照应答
 #
-# 两件事分开验证，不要一次上：
-#
-#   make package TRICOLOR=0   →  纯 vcam，只有换帧。先把基线跑通再谈三色。
-#   make package TRICOLOR=1   →  vcam + 三色（默认）
-#
-# TRICOLOR=0 时 S3TriColor.m 根本不参与编译，Tweak.x 里那行调用靠
-# -DS3_TRICOLOR_OFF 编译开关屏蔽掉，产物是原样的 vcam。
+# 两个独立可验证的产物：
+#   make package TRICOLOR=0   纯 vcam + 远程视频通道（先把换帧跑通）
+#   make package TRICOLOR=1   vcam + 三色（默认）
 #
 # 注入点：
 #   S3Cam      → /usr/sbin/mediaserverd   换帧（+ 三色）
-#   S3CamMenu  → SpringBoard              菜单（+ 屏幕光采样）
+#   S3CamMenu  → SpringBoard              菜单 + 屏幕光采样 + 视频解码
 
 TARGET := iphone:clang:16.5:15.0
 ARCHS = arm64 arm64e
@@ -23,12 +19,16 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = S3Cam S3CamMenu
 
-# ── 采集侧：vcam 换帧 +（可选）三色 ───────────────────────────────────
+# ── 采集侧 ────────────────────────────────────────────────────────────
+# mediaserverd 里 AVAssetReader 会 -11800（VideoToolbox 的 XPC 打回自身），
+# 所以视频帧不在这里解，改由 SpringBoard 解码后经共享内存送过来。
 S3Cam_FILES = Tweak.x \
               image_utils.m \
               VCamVideoReader.m \
               VCamPhotoBuffer.m \
-              vcam_shared.m
+              vcam_shared.m \
+              core/S3RemoteVideo.m \
+              core/S3VideoIPC.m
 
 S3Cam_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia \
@@ -49,13 +49,17 @@ else
 S3Cam_CFLAGS += -DS3_TRICOLOR_OFF
 endif
 
-# ── 菜单侧：vcam 菜单 +（可选）屏幕光采样 ─────────────────────────────
+# ── 菜单侧 ────────────────────────────────────────────────────────────
+# SpringBoard 有完整 AVFoundation 权限，视频在这里解码并投进共享内存。
 S3CamMenu_FILES = Menu.x \
                   menu_ui.m \
-                  vcam_shared.m
+                  vcam_shared.m \
+                  core/S3VideoFeed.m \
+                  core/S3VideoIPC.m
 
 S3CamMenu_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
-S3CamMenu_FRAMEWORKS = Foundation UIKit PhotosUI QuartzCore AVFoundation CoreMedia
+S3CamMenu_FRAMEWORKS = Foundation UIKit PhotosUI QuartzCore AVFoundation CoreMedia \
+                       CoreImage CoreVideo
 
 ifeq ($(TRICOLOR),1)
 S3CamMenu_FILES += core/S3ScreenProbe.m \

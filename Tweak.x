@@ -1,10 +1,11 @@
 #import "image_utils.h"
 
 // 每次构建换一个值，用来判断 mediaserverd 里的 dylib 到底有没有换新
-#define S3CAM_BUILD_STAMP @"1.2.0"
+#define S3CAM_BUILD_STAMP @"1.3.0"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
+#import "core/S3RemoteVideo.h"
 #import "vcam_shared.h"
 #import <objc/runtime.h>
 #include <unistd.h>
@@ -54,6 +55,9 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
         drawReplacementOntoBuffer(imageBuffer);
+        // vcam 的视频解码在本进程里会 -11800（VideoToolbox 的 XPC 打回自己），
+        // 帧改由 SpringBoard 解码后经共享内存送来。照片模式这里直接跳过。
+        S3ApplyRemoteVideoIfNeeded(imageBuffer);
 #ifndef S3_TRICOLOR_OFF
         // vcam 已经把替换帧写进去了，这里在它上面按屏幕光再照亮一次。
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);

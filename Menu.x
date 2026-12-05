@@ -4,6 +4,7 @@
 #import "vcam_menu.h"
 #import "vcam_shared.h"
 #import <AVFoundation/AVFoundation.h>
+#import "core/S3VideoFeed.h"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3ScreenProbe.h"
 #import "core/S3LightPublisher.h"
@@ -187,6 +188,30 @@ static void VCamProbeVideoDecodeInSpringBoard(void) {
     if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
 }
 
+#pragma mark - 视频解码同步
+
+// 视频不能在 mediaserverd 里解（AVAssetReader -11800），改由本进程解码后
+// 经共享内存送过去。这里只负责盯着用户选的是不是视频，是就起解码器。
+static NSString *sFeedPath = nil;
+
+static void VCamSyncVideoFeed(void) {
+    NSString *type = VCamCopySetting(VCamMediaTypeKey);
+    NSString *path = VCamCopySetting(VCamMediaPathKey);
+    BOOL wantVideo = [type isEqualToString:@"video"] && path.length > 0;
+
+    if (wantVideo) {
+        if (![path isEqualToString:sFeedPath]) {
+            sFeedPath = [path copy];
+            NSLog(@"[S3Cam] video feed start: %@", path.lastPathComponent);
+            [[S3VideoFeed shared] startWithPath:path];
+        }
+    } else if (sFeedPath) {
+        sFeedPath = nil;
+        NSLog(@"[S3Cam] video feed stop");
+        [[S3VideoFeed shared] stop];
+    }
+}
+
 %ctor {
     @autoreleasepool {
         NSLog(@"[VCam] SpringBoard menu tweak loaded");
@@ -205,6 +230,11 @@ static void VCamProbeVideoDecodeInSpringBoard(void) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 VCamProbeVideoDecodeInSpringBoard();
             });
+            // 视频解码同步：每 1.5 秒看一眼用户选的媒体有没有变
+            VCamSyncVideoFeed();
+            [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *t) {
+                VCamSyncVideoFeed();
+            }];
         });
     }
 }
