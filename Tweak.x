@@ -7,6 +7,7 @@
 #endif
 #import "vcam_shared.h"
 #import <objc/runtime.h>
+#include <unistd.h>
 #import <dlfcn.h>
 #import <dispatch/dispatch.h>
 
