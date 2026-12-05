@@ -83,7 +83,6 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     if (sT0 == 0) sT0 = now;
     NSUInteger idx = ((NSUInteger)((now - sT0) * S3_SEQ_FPS)) % sFrames;
 
-    NSFileManager *fm = [NSFileManager defaultManager];
     if (!sActiveDir) sActiveDir = S3ActiveFrameDir();
     NSString *file = [sActiveDir stringByAppendingPathComponent:
                       [NSString stringWithFormat:@"%05lu.jpg", (unsigned long)idx]];
