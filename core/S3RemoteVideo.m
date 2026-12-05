@@ -5,6 +5,7 @@
 #import "S3RemoteVideo.h"
 #import "S3VideoIPC.h"
 #import "vcam_shared.h"
+#import "S3MediaGate.h"
 #import <CoreImage/CoreImage.h>
 #import <mach/mach_time.h>
 
@@ -37,9 +38,18 @@ NSString *S3RemoteVideoStatus(void) {
 BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     if (!pb) return NO;
 
-    // 只接管视频模式；照片走 vcam 自己的路径，别抢
-    NSString *type = VCamCopySetting(VCamMediaTypeKey);
-    if (![type isEqualToString:@"video"]) return NO;
+    // 判定收在 S3MediaGate 里：MediaType 读不到时靠扩展名兜底。
+    // 之前只认 MediaType，结果在 mediaserverd 里直接 return，
+    // 面板上表现为「远程视频通道：未启用」，连状态都没写进去。
+    BOOL isVideo = S3MediaIsVideo();
+
+    // 无论走不走都先把判定依据暴露出来，一次就能定位
+    static uint64_t gateCount = 0;
+    if ((++gateCount % 60) == 1) {
+        VCamSetRuntimeStatus(@"remoteVideo", [NSString stringWithFormat:@"%@ shm=%d %@",
+            S3MediaDiagnostic(), sShmReady, S3RemoteVideoStatus()]);
+    }
+    if (!isVideo) return NO;
 
     if (!sShmReady) {
         sShmReady = S3VideoShmOpenReader();

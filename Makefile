@@ -28,7 +28,8 @@ S3Cam_FILES = Tweak.x \
               VCamPhotoBuffer.m \
               vcam_shared.m \
               core/S3RemoteVideo.m \
-              core/S3VideoIPC.m
+              core/S3VideoIPC.m \
+              core/S3MediaGate.m
 
 S3Cam_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia \
@@ -55,7 +56,8 @@ S3CamMenu_FILES = Menu.x \
                   menu_ui.m \
                   vcam_shared.m \
                   core/S3VideoFeed.m \
-                  core/S3VideoIPC.m
+                  core/S3VideoIPC.m \
+                  core/S3MediaGate.m
 
 S3CamMenu_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3CamMenu_FRAMEWORKS = Foundation UIKit PhotosUI QuartzCore AVFoundation CoreMedia \

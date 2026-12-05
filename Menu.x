@@ -5,6 +5,7 @@
 #import "vcam_shared.h"
 #import <AVFoundation/AVFoundation.h>
 #import "core/S3VideoFeed.h"
+#import "core/S3MediaGate.h"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3ScreenProbe.h"
 #import "core/S3LightPublisher.h"
@@ -195,9 +196,9 @@ static void VCamProbeVideoDecodeInSpringBoard(void) {
 static NSString *sFeedPath = nil;
 
 static void VCamSyncVideoFeed(void) {
-    NSString *type = VCamCopySetting(VCamMediaTypeKey);
+    // 和 mediaserverd 侧用同一个判定，避免两边结论不一致
     NSString *path = VCamCopySetting(VCamMediaPathKey);
-    BOOL wantVideo = [type isEqualToString:@"video"] && path.length > 0;
+    BOOL wantVideo = S3MediaIsVideo() && path.length > 0;
 
     if (wantVideo) {
         if (![path isEqualToString:sFeedPath]) {
