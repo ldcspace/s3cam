@@ -50,6 +50,8 @@
         drawReplacementOntoBuffer(imageBuffer);
         // vcam 已经把替换帧写进去了，这里在它上面按屏幕光再照亮一次。
         // 三色关掉时这个调用立刻返回，vcam 的路径完全不受影响。
+        // vcam already wrote the replacement frame; relight it in place.
+        // With TriColor off this returns immediately, so vcam is unaffected.
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
     }
 
