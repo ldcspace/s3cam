@@ -55,7 +55,6 @@ endif
 S3CamMenu_FILES = Menu.x \
                   menu_ui.m \
                   vcam_shared.m \
-                  core/S3VideoFeed.m \
                   core/S3VideoIPC.m \
                   core/S3MediaGate.m
 
