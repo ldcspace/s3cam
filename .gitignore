@@ -1,4 +1,4 @@
-﻿.theos/
+.theos/
 packages/
 build/
 *.deb
@@ -14,18 +14,8 @@ __pycache__/
 *.pyc
 .ref/
 
-# 不属于本工程的分析脚本（并行进程产生的，别提交）
+# 并行进程产生的分析脚本，不属于本工程
 tools/re_*.py
 tools/machopy*.py
 tools/disasm*.py
 tools/xref.py
-
-# vcam 上游文件不入库 —— 基线由使用者提供
-Tweak.x
-Menu.x
-image_utils.*
-VCamVideoReader.*
-VCamPhotoBuffer.*
-vcam_shared.*
-vcam_menu.*
-menu_ui.m

@@ -1,19 +1,21 @@
-# S3Cam = vcam 的换帧能力 + 三色光照应答
+# S3Cam = vcam（换帧）+ 三色劫持（光照应答）
 #
-# 基线是 ldcspace/vCam-tinysweet（选图/选视频/移动缩放旋转/悬浮窗/音量键菜单），
-# 三色只做一件事：在 vcam 写好替换帧之后，按屏幕当前打的颜色把画面重新照亮。
-# 调用点就一行（Tweak.x:51），三色关掉时零开销。
+# 两件事分开验证，不要一次上：
 #
-#   S3Cam      → /usr/sbin/mediaserverd   换帧 + 三色光照
-#   S3CamMenu  → com.apple.springboard    菜单 + 屏幕光采样发布
+#   make package TRICOLOR=0   →  纯 vcam，只有换帧。先把基线跑通再谈三色。
+#   make package TRICOLOR=1   →  vcam + 三色（默认）
 #
-# 部署：
-#   make package THEOS_PACKAGE_SCHEME=roothide    ← Dopamine-roothide / Bootstrap
-#   make package THEOS_PACKAGE_SCHEME=rootless    ← Dopamine 3.x / palera1n
-#   make package                                  ← checkra1n rootful
+# TRICOLOR=0 时 S3TriColor.m 根本不参与编译，Tweak.x 里那行调用靠
+# -DS3_TRICOLOR_OFF 编译开关屏蔽掉，产物是原样的 vcam。
+#
+# 注入点：
+#   S3Cam      → /usr/sbin/mediaserverd   换帧（+ 三色）
+#   S3CamMenu  → SpringBoard              菜单（+ 屏幕光采样）
 
 TARGET := iphone:clang:16.5:15.0
 ARCHS = arm64 arm64e
+
+TRICOLOR ?= 1
 
 INSTALL_TARGET_PROCESSES = SpringBoard mediaserverd
 
@@ -21,39 +23,50 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = S3Cam S3CamMenu
 
-# ── 采集侧 ────────────────────────────────────────────────────────────
+# ── 采集侧：vcam 换帧 +（可选）三色 ───────────────────────────────────
 S3Cam_FILES = Tweak.x \
               image_utils.m \
               VCamVideoReader.m \
               VCamPhotoBuffer.m \
-              vcam_shared.m \
-              core/S3TriColor.m \
-              core/S3Config.m \
-              core/S3Capability.m \
-              core/S3IPC.m \
-              core/S3LightFeed.m \
-              core/S3Metadata.m \
-              core/S3Photometry.m \
-              core/S3Illumination.m \
-              core/S3FaceMask.m
+              vcam_shared.m
 
 S3Cam_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia \
-                   CoreImage ImageIO QuartzCore VideoToolbox Accelerate Vision
+                   CoreImage ImageIO QuartzCore VideoToolbox
 
-# ── 菜单侧 ────────────────────────────────────────────────────────────
+ifeq ($(TRICOLOR),1)
+S3Cam_FILES += core/S3TriColor.m \
+               core/S3Config.m \
+               core/S3Capability.m \
+               core/S3IPC.m \
+               core/S3LightFeed.m \
+               core/S3Metadata.m \
+               core/S3Photometry.m \
+               core/S3Illumination.m \
+               core/S3FaceMask.m
+S3Cam_FRAMEWORKS += Accelerate Vision
+else
+S3Cam_CFLAGS += -DS3_TRICOLOR_OFF
+endif
+
+# ── 菜单侧：vcam 菜单 +（可选）屏幕光采样 ─────────────────────────────
 S3CamMenu_FILES = Menu.x \
                   menu_ui.m \
-                  vcam_shared.m \
-                  core/S3ScreenProbe.m \
-                  core/S3LightPublisher.m \
-                  core/S3Menu.m \
-                  core/S3Config.m \
-                  core/S3Capability.m \
-                  core/S3IPC.m
+                  vcam_shared.m
 
 S3CamMenu_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3CamMenu_FRAMEWORKS = Foundation UIKit PhotosUI QuartzCore AVFoundation CoreMedia
+
+ifeq ($(TRICOLOR),1)
+S3CamMenu_FILES += core/S3ScreenProbe.m \
+                   core/S3LightPublisher.m \
+                   core/S3Menu.m \
+                   core/S3Config.m \
+                   core/S3Capability.m \
+                   core/S3IPC.m
+else
+S3CamMenu_CFLAGS += -DS3_TRICOLOR_OFF
+endif
 
 # ── roothide ──────────────────────────────────────────────────────────
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)

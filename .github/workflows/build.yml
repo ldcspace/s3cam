@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: ["main", "master"]
   workflow_dispatch:
+    inputs:
+      tricolor:
+        description: "1 = vcam + tri-color, 0 = plain vcam baseline"
+        required: false
+        default: "1"
 
 permissions:
   contents: read
@@ -16,11 +21,11 @@ jobs:
     runs-on: macos-26-intel
     env:
       THEOS: ${{ github.workspace }}/theos
+      TRICOLOR: ${{ github.event.inputs.tricolor || '1' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      # 把 theos 与 sdk 的 revision 解析成不可变值，任一上游前进就自动换缓存。
       - name: Resolve Theos and SDK revisions
         id: revisions
         shell: bash
@@ -42,7 +47,6 @@ jobs:
           path: theos
           key: ${{ runner.os }}-theos-${{ steps.revisions.outputs.theos_rev }}-sdks-${{ steps.revisions.outputs.sdks_rev }}
 
-      # 每次跑都是全新机器，apt 类依赖不能进缓存。
       - name: Install build dependencies
         shell: bash
         run: |
@@ -54,12 +58,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # roothide/theos 与上游完全同步，但多了 roothide 打包所需的 makefile 分支。
           git clone --recursive https://github.com/roothide/theos.git "$THEOS"
           git -C "$THEOS" checkout "$THEOS_REV"
           git -C "$THEOS" submodule update --init --recursive
-
-          # roothide/theos 自带 sdks 目录，先删掉再拉 theos/sdks 的固定 revision。
           rm -rf "$THEOS/sdks"
           git clone https://github.com/theos/sdks.git "$THEOS/sdks"
           git -C "$THEOS/sdks" checkout "$SDKS_REV"
@@ -69,30 +70,35 @@ jobs:
         run: |
           set -euo pipefail
           test -f "$THEOS/makefiles/common.mk"
-          test -d "$THEOS/sdks"
           find "$THEOS/sdks" -maxdepth 1 -type d -name '*.sdk' -print -quit | grep -q .
 
       - name: Set up GNU Make
         run: echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Show environment report
+      - name: Show build mode
         shell: bash
         run: |
-          set -euo pipefail
-          echo "theos rev : $THEOS_REV"
-          echo "sdks rev  : $SDKS_REV"
-          ls "$THEOS/sdks" | head -20
+          echo "TRICOLOR=$TRICOLOR"
+          if [ "$TRICOLOR" = "0" ]; then
+            echo "::notice::building plain vcam baseline (no tri-color)"
+          else
+            echo "::notice::building vcam + tri-color"
+          fi
 
       - name: Build rootless DEB
         shell: bash
         run: |
           set -euo pipefail
           make clean
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless -j"$(sysctl -n hw.ncpu)"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TRICOLOR="$TRICOLOR" -j"$(sysctl -n hw.ncpu)"
           mkdir -p dist
           set -- packages/*.deb
           test -f "$1"
-          cp "$1" dist/s3cam-rootless.deb
+          if [ "$TRICOLOR" = "0" ]; then
+            cp "$1" dist/s3cam-baseline-rootless.deb
+          else
+            cp "$1" dist/s3cam-rootless.deb
+          fi
 
       - name: Build RootHide DEB
         shell: bash
@@ -100,10 +106,14 @@ jobs:
           set -euo pipefail
           make clean
           rm -f packages/*.deb
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide -j"$(sysctl -n hw.ncpu)"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TRICOLOR="$TRICOLOR" -j"$(sysctl -n hw.ncpu)"
           set -- packages/*.deb
           test -f "$1"
-          cp "$1" dist/s3cam-roothide.deb
+          if [ "$TRICOLOR" = "0" ]; then
+            cp "$1" dist/s3cam-baseline-roothide.deb
+          else
+            cp "$1" dist/s3cam-roothide.deb
+          fi
 
       - name: Upload DEB artifacts
         uses: actions/upload-artifact@v4
