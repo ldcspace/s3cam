@@ -12,12 +12,10 @@
 #import "S3FaceMask.h"
 #import <CoreImage/CoreImage.h>
 #import <mach/mach_time.h>
-#import <os/lock.h>
 
 static BOOL sRendered = NO;
 static BOOL sWarnedFormat = NO;
 static BOOL sDumpedMeta = NO;
-static os_unfair_lock sLock = OS_UNFAIR_LOCK_INIT;
 
 // 渲染在这里完成，不借 vcam 的 context —— 它关不关色彩管理我们不知道，
 // 而三色要在线性光空间算，色彩管理必须可预测。
