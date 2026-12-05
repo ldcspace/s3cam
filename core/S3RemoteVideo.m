@@ -13,6 +13,7 @@
 #import "vcam_shared.h"
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
 #import <mach/mach_time.h>
 
 #define S3_SEQ_FPS 30.0
