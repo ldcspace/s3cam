@@ -13,3 +13,9 @@ Thumbs.db
 __pycache__/
 *.pyc
 .ref/
+
+# 不属于本工程的分析脚本（并行进程产生的，别提交）
+tools/re_*.py
+tools/machopy*.py
+tools/disasm*.py
+tools/xref.py
