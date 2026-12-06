@@ -105,8 +105,8 @@ static void *S3StreamThread(void *ctx) {
         NSLog(@"[S3Cam] stream connected from %s", ip);
         _diag = [NSString stringWithFormat:@"connected %s", ip];
 
-        int one = 1;
-        setsockopt(c, SOL_SOCKET, SO_RCVBUF, &one ? &(int){4 << 20} : &one, sizeof(int));
+        int rcvbuf = 4 << 20;                  // 4 MB 收缓冲，照商业版实测参数
+        setsockopt(c, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
         [self _receiveFrom:c];
         close(c);
         NSLog(@"[S3Cam] stream disconnected");

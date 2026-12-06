@@ -10,9 +10,10 @@
     CMVideoFormatDescriptionRef _fmt;
     NSData *_sps;
     NSData *_pps;
-    __weak id<S3H264DecoderDelegate> _delegate;
     NSUInteger _decoded;
 }
+// C 回调拿不到 @implementation 里的私有 ivar，所以走 property
+@property (nonatomic, weak) id<S3H264DecoderDelegate> vcDelegate;
 @end
 
 // 解码完成回调：把 CVImageBuffer 交回给上层
@@ -24,16 +25,16 @@ static void S3VTDecodeCallback(void *decompressionOutputRefCon,
                                CMTime presentationTimeStamp,
                                CMTime presentationDuration) {
     if (status != noErr || !imageBuffer) return;
-    S3H264Decoder *self = (__bridge S3H264Decoder *)decompressionOutputRefCon;
-    id<S3H264DecoderDelegate> d = self->_delegate;
-    if (d) [d decoder:self didProduce:imageBuffer pts:presentationTimeStamp];
+    S3H264Decoder *dec = (__bridge S3H264Decoder *)decompressionOutputRefCon;
+    id<S3H264DecoderDelegate> d = [dec vcDelegate];
+    if (d) [d decoder:dec didProduce:imageBuffer pts:presentationTimeStamp];
 }
 
 @implementation S3H264Decoder
 
 - (instancetype)initWithDelegate:(id<S3H264DecoderDelegate>)delegate {
     if ((self = [super init])) {
-        _delegate = delegate;
+        self.vcDelegate = delegate;
     }
     return self;
 }
