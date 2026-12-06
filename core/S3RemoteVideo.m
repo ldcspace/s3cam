@@ -17,6 +17,7 @@
 #import "S3VideoIPC.h"
 #import "S3MediaGate.h"
 #import "S3MjpegReader.h"
+#import "S3StreamReceiver.h"
 #import "vcam_shared.h"
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -94,6 +95,39 @@ static NSUInteger S3CountSeqFrames(void) {
     return n;
 }
 
+
+/// 把源 CVPixelBuffer 等比填充进目标采集 buffer。
+/// 用同一条 CI 管线，输出格式跟随目标 buffer（通常是 420f）。
+static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
+    if (!src || !dst) return NO;
+    size_t tw = CVPixelBufferGetWidth(dst);
+    size_t th = CVPixelBufferGetHeight(dst);
+    if (tw < 2 || th < 2) return NO;
+
+    CIImage *img = [CIImage imageWithCVPixelBuffer:src];
+    if (!img) return NO;
+    CGSize sz = img.extent.size;
+    if (sz.width < 1 || sz.height < 1) return NO;
+
+    CGRect full = CGRectMake(0, 0, tw, th);
+    CGFloat scale = MAX(tw / sz.width, th / sz.height);
+    CGAffineTransform t = CGAffineTransformIdentity;
+    t = CGAffineTransformTranslate(t, tw * 0.5, th * 0.5);
+    t = CGAffineTransformScale(t, scale, scale);
+    t = CGAffineTransformTranslate(t, -sz.width * 0.5, -sz.height * 0.5);
+    img = [[img imageByApplyingTransform:t] imageByCroppingToRect:full];
+
+    @try {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        [S3VideoContext() render:img toCVPixelBuffer:dst bounds:full colorSpace:cs];
+        CGColorSpaceRelease(cs);
+        return YES;
+    } @catch (NSException *e) {
+        NSLog(@"[S3Cam] blit threw: %@", e.reason);
+        return NO;
+    }
+}
+
 #pragma mark - 主入口
 
 BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
@@ -104,6 +138,27 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     if (tw < 2 || th < 2) return NO;
 
     S3MjpegReader *mj = [S3MjpegReader shared];
+
+    // ── 0. TCP:5000 的 H.264 流：本地视频和 OBS 共用这条管子。
+    //     解码走 VTDecompressionSession（进程内本地调用），不是 AVAssetReader。
+    static BOOL sStreamStarted = NO;
+    if (!sStreamStarted) {
+        sStreamStarted = YES;
+        [[S3StreamReceiver shared] start];
+    }
+    CVPixelBufferRef streamPB = [[S3StreamReceiver shared] copyLatestFrame];
+    if (streamPB) {
+        S3BlitFrame(streamPB, pb);
+        CVPixelBufferRelease(streamPB);
+        sApplied++;
+        if ((sApplied % 90) == 1) {
+            S3StreamReceiver *r = [S3StreamReceiver shared];
+            VCamSetRuntimeStatus(@"remoteVideo",
+                [NSString stringWithFormat:@"src=stream frames=%lu %@",
+                 (unsigned long)r.frames, r.diagnostic]);
+        }
+        return YES;
+    }
 
     // ── 1. MJPEG 文件：存在就接管，不看相册选了什么
     if (!sMjpegScanned) {

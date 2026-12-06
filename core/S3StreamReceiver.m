@@ -1,0 +1,319 @@
+//
+//  S3StreamReceiver.m
+//
+
+#import "S3StreamReceiver.h"
+#import "S3H264Decoder.h"
+#import <pthread.h>
+#import <sys/socket.h>
+#import <netinet/in.h>
+#import <arpa/inet.h>
+#import <ifaddrs.h>
+#import <unistd.h>
+#import <string.h>
+
+#define S3_TS_PORT   5000
+#define S3_TS_PACKET 188
+
+@interface S3StreamReceiver () <S3H264DecoderDelegate> {
+    int _listenFD;
+    pthread_t _thread;
+    BOOL _running;
+
+    S3H264Decoder *_decoder;
+    NSData *_sps;
+    NSData *_pps;
+    NSMutableData *_pes;
+
+    int _videoPID;
+    int _pmtPID;
+
+    CVPixelBufferRef _latest;
+    pthread_mutex_t _frameLock;
+
+    NSUInteger _conns;
+    NSUInteger _frames;
+    NSString *_diag;
+}
+@end
+
+@implementation S3StreamReceiver
+
++ (NSString *)localAddress {
+    struct ifaddrs *ifa = NULL;
+    if (getifaddrs(&ifa) != 0) return @"?";
+    NSString *found = nil;
+    for (struct ifaddrs *p = ifa; p; p = p->ifa_next) {
+        if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+        NSString *name = @(p->ifa_name);
+        if (![name isEqualToString:@"en0"]) continue;      // Wi-Fi
+        char buf[INET_ADDRSTRLEN] = {0};
+        struct sockaddr_in *sin = (struct sockaddr_in *)p->ifa_addr;
+        inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf));
+        found = @(buf);
+        break;
+    }
+    freeifaddrs(ifa);
+    return found ?: @"?";
+}
+
++ (instancetype)shared {
+    static S3StreamReceiver *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [S3StreamReceiver new]; });
+    return s;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _decoder = [[S3H264Decoder alloc] initWithDelegate:self];
+        _pes = [NSMutableData data];
+        _videoPID = -1;
+        _pmtPID = -1;
+        _diag = @"idle";
+        pthread_mutex_init(&_frameLock, NULL);
+    }
+    return self;
+}
+
+- (BOOL)listening { return _running; }
+- (NSUInteger)connections { return _conns; }
+- (NSUInteger)frames { return _frames; }
+- (NSString *)diagnostic { return _diag ?: @"idle"; }
+
+#pragma mark - 服务器
+
+static void *S3StreamThread(void *ctx) {
+    S3StreamReceiver *self = (__bridge S3StreamReceiver *)ctx;
+    [self _serveLoop];
+    return NULL;
+}
+
+- (void)_serveLoop {
+    while (_running) {
+        struct sockaddr_in peer;
+        socklen_t plen = sizeof(peer);
+        int c = accept(_listenFD, (struct sockaddr *)&peer, &plen);
+        if (c < 0) {
+            if (!_running) break;
+            usleep(100 * 1000);
+            continue;
+        }
+        _conns++;
+        char ip[INET_ADDRSTRLEN] = {0};
+        inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
+        NSLog(@"[S3Cam] stream connected from %s", ip);
+        _diag = [NSString stringWithFormat:@"connected %s", ip];
+
+        int one = 1;
+        setsockopt(c, SOL_SOCKET, SO_RCVBUF, &one ? &(int){4 << 20} : &one, sizeof(int));
+        [self _receiveFrom:c];
+        close(c);
+        NSLog(@"[S3Cam] stream disconnected");
+        _diag = @"disconnected";
+    }
+}
+
+- (void)_receiveFrom:(int)fd {
+    uint8_t *buf = malloc(65536);
+    if (!buf) return;
+    NSUInteger carry = 0;
+
+    while (_running) {
+        ssize_t n = recv(fd, buf + carry, 65536 - carry, 0);
+        if (n <= 0) break;
+        NSUInteger total = carry + (NSUInteger)n;
+        NSUInteger off = 0;
+
+        while (off + S3_TS_PACKET <= total) {
+            // 失步时前进一字节重新找同步
+            if (buf[off] != 0x47) { off++; continue; }
+            [self _handlePacket:buf + off];
+            off += S3_TS_PACKET;
+        }
+        carry = total - off;
+        if (carry) memmove(buf, buf + off, carry);
+        if (carry > 4096) carry = 0;   // 异常保护
+    }
+    free(buf);
+}
+
+#pragma mark - TS demux
+
+- (void)_handlePacket:(const uint8_t *)p {
+    int pid = ((p[1] & 0x1F) << 8) | p[2];
+    if (pid != 0 && pid != _pmtPID && pid != _videoPID) return;
+
+    int afc = (p[3] >> 4) & 3;
+    if (afc == 0 || afc == 2) return;            // 无负载
+
+    int pusi = (p[1] & 0x40);
+    int off = 4;
+    if (afc == 3) off += 1 + p[4];               // 跳过 adaptation field
+    if (off >= S3_TS_PACKET) return;
+
+    const uint8_t *payload = p + off;
+    int plen = S3_TS_PACKET - off;
+    if (plen <= 0) return;
+
+    if (pid == 0) { [self _parsePAT:payload len:plen]; return; }
+    if (pid == _pmtPID) { [self _parsePMT:payload len:plen]; return; }
+
+    // 视频 PES
+    if (pusi) {
+        [self _drainPES];
+        if (plen > 9 && payload[0] == 0 && payload[1] == 0 && payload[2] == 1) {
+            int hdrLen = payload[8];
+            int bodyOff = 9 + hdrLen;
+            if (bodyOff < plen) {
+                int bodyLen = plen - bodyOff;
+                [_pes appendBytes:payload + bodyOff length:bodyLen];
+            }
+            return;
+        }
+    }
+    [_pes appendBytes:payload length:plen];
+}
+
+- (void)_parsePAT:(const uint8_t *)p len:(int)n {
+    if (n < 8) return;
+    int off = 1 + p[0];                          // pointer_field
+    if (off + 8 > n) return;
+    int secLen = ((p[off + 1] & 0x0F) << 8) | p[off + 2];
+    int end = off + 3 + secLen - 4;              // 去掉 CRC
+    int i = off + 8;
+    while (i + 4 <= end && i + 4 <= n) {
+        int program = (p[i] << 8) | p[i + 1];
+        int pid = ((p[i + 2] & 0x1F) << 8) | p[i + 3];
+        if (program != 0) { _pmtPID = pid; break; }
+        i += 4;
+    }
+}
+
+- (void)_parsePMT:(const uint8_t *)p len:(int)n {
+    if (n < 12) return;
+    int off = 1 + p[0];
+    if (off + 12 > n) return;
+    int secLen = ((p[off + 1] & 0x0F) << 8) | p[off + 2];
+    int end = off + 3 + secLen - 4;
+    int infolen = ((p[off + 10] & 0x0F) << 8) | p[off + 11];
+    int i = off + 12 + infolen;
+
+    while (i + 5 <= end && i + 5 <= n) {
+        int type = p[i];
+        int pid = ((p[i + 1] & 0x1F) << 8) | p[i + 2];
+        int eslen = ((p[i + 3] & 0x0F) << 8) | p[i + 4];
+        if (type == 0x1B) { _videoPID = pid; break; }   // H.264
+        i += 5 + eslen;
+    }
+}
+
+#pragma mark - PES → NAL
+
+- (void)_drainPES {
+    NSUInteger n = _pes.length;
+    if (n < 5) { [_pes setLength:0]; return; }
+
+    const uint8_t *b = _pes.bytes;
+    NSUInteger i = 0;
+    NSMutableData *avcc = [NSMutableData data];
+
+    while (i + 4 < n) {
+        // Annex-B 起始码 00 00 01 或 00 00 00 01
+        if (b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1) {
+            NSUInteger nalStart = i + 3;
+            NSUInteger j = nalStart;
+            while (j + 2 < n) {
+                if (b[j] == 0 && b[j + 1] == 0 && (b[j + 2] == 1 ||
+                    (j + 3 < n && b[j + 2] == 0 && b[j + 3] == 1))) break;
+                j++;
+            }
+            NSUInteger nalLen = j - nalStart;
+            if (nalLen > 0) {
+                int type = b[nalStart] & 0x1F;
+                NSData *nal = [NSData dataWithBytes:b + nalStart length:nalLen];
+                if (type == 7) {                       // SPS
+                    _sps = nal;
+                    [_decoder setSPS:_sps pps:_pps];
+                } else if (type == 8) {                // PPS
+                    _pps = nal;
+                    [_decoder setSPS:_sps pps:_pps];
+                } else {
+                    uint32_t be = htonl((uint32_t)nalLen);
+                    [avcc appendBytes:&be length:4];
+                    [avcc appendData:nal];
+                }
+            }
+            i = j;
+        } else {
+            i++;
+        }
+    }
+    [_pes setLength:0];
+
+    if (avcc.length > 4 && _decoder.ready) {
+        [_decoder decodeAVCC:avcc pts:kCMTimeInvalid];
+    }
+}
+
+#pragma mark - 解码回调
+
+- (void)decoder:(S3H264Decoder *)d didProduce:(CVPixelBufferRef)px pts:(CMTime)pts {
+    if (!px) return;
+    pthread_mutex_lock(&_frameLock);
+    if (_latest) CVPixelBufferRelease(_latest);
+    _latest = CVPixelBufferRetain(px);
+    _frames++;
+    pthread_mutex_unlock(&_frameLock);
+}
+
+- (CVPixelBufferRef)copyLatestFrame {
+    pthread_mutex_lock(&_frameLock);
+    CVPixelBufferRef out = _latest ? CVPixelBufferRetain(_latest) : NULL;
+    pthread_mutex_unlock(&_frameLock);
+    return out;
+}
+
+#pragma mark - 生命周期
+
+- (void)start {
+    if (_running) return;
+
+    _listenFD = socket(AF_INET, SOCK_STREAM, 0);
+    if (_listenFD < 0) { _diag = @"socket failed"; return; }
+
+    int one = 1;
+    setsockopt(_listenFD, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in sin = {0};
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(S3_TS_PORT);
+    sin.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(_listenFD, (struct sockaddr *)&sin, sizeof(sin)) != 0) {
+        _diag = [NSString stringWithFormat:@"bind %d failed", S3_TS_PORT];
+        NSLog(@"[S3Cam] stream: %@", _diag);
+        close(_listenFD);
+        _listenFD = -1;
+        return;
+    }
+    listen(_listenFD, 4);
+
+    _running = YES;
+    _diag = [NSString stringWithFormat:@"listening %@:%d", [S3StreamReceiver localAddress], S3_TS_PORT];
+    NSLog(@"[S3Cam] stream: %@", _diag);
+
+    pthread_create(&_thread, NULL, S3StreamThread, (__bridge void *)self);
+}
+
+- (void)stop {
+    _running = NO;
+    if (_listenFD >= 0) { close(_listenFD); _listenFD = -1; }
+    [_decoder close];
+}
+
+- (void)dealloc {
+    [self stop];
+    pthread_mutex_destroy(&_frameLock);
+}
+
+@end
