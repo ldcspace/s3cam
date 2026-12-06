@@ -58,7 +58,6 @@ S3CamMenu_FILES = Menu.x \
                   vcam_shared.m \
                   core/S3VideoIPC.m \
                   core/S3MediaGate.m \
-              core/S3MjpegReader.m
 
 S3CamMenu_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3CamMenu_FRAMEWORKS = Foundation UIKit PhotosUI QuartzCore AVFoundation CoreMedia \
