@@ -1,19 +1,26 @@
 //
-//  S3RemoteVideo.m — mediaserverd 侧：从 JPEG 序列取帧画进采集 buffer
+//  S3RemoteVideo.m — mediaserverd 侧：把 MJPEG / JPEG 序列的帧画进采集 buffer
 //
-//  不碰 VideoToolbox：这个进程里 AVAssetReader 一律 -11800，
-//  但 ImageIO 是好的（照片路径一直正常）。所以序列在 SpringBoard 展开好，
-//  这里只做「按时间取一张 JPEG → 渲染」。
+//  为什么是 MJPEG：
+//  这台设备上视频解码没有可用路径 —— mediaserverd 里 AVAssetReader 一律 -11800，
+//  SpringBoard 里跑同样的解码会进 Safe Mode。唯一稳定的是 ImageIO（照片路径）。
+//  MJPEG 的每帧本身就是 JPEG，不需要解码器，正好落在 ImageIO 能力范围内。
+//
+//  优先级：
+//    1. 外部 MJPEG 文件（/var/mobile/Media/ 或 /var/mobile/Media/VCam/ 下的 .avi/.mjpg）
+//       —— 只要存在就**无条件接管**，不依赖 vcam 相册里选了什么。
+//          因为相册里根本看不到用户用爱思助手拷进去的文件。
+//    2. vcam 选中视频时的 JPEG 序列（/var/mobile/Media/VCamFrames 或内部 Caches）
 //
 
 #import "S3RemoteVideo.h"
 #import "S3VideoIPC.h"
 #import "S3MediaGate.h"
+#import "S3MjpegReader.h"
 #import "vcam_shared.h"
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
-#import <mach/mach_time.h>
 
 #define S3_SEQ_FPS 30.0
 
@@ -30,76 +37,133 @@ static CIContext *S3VideoContext(void) {
     return sCtx;
 }
 
-static NSUInteger sFrames = 0;
-static double     sT0 = 0;
-static uint64_t   sApplied = 0;
-static CFAbsoluteTime sLastScan = 0;
+static NSString *sMjpegPath = nil;
+static BOOL      sMjpegScanned = NO;
+static double    sT0 = 0;
+static uint64_t  sApplied = 0;
 
-/// 数一次序列有多少帧。素材没变时不需要反复读目录。
-static NSString *sActiveDir = nil;
+static NSUInteger sSeqFrames = 0;
+static NSString  *sSeqDir = nil;
+static CFAbsoluteTime sLastSeqScan = 0;
 
-static NSUInteger S3CountFrames(void) {
-    sActiveDir = S3ActiveFrameDir();
-    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sActiveDir error:nil];
+#pragma mark - MJPEG 文件发现
+
+static NSString *S3FindMjpegFile(void) {
+    NSArray *dirs = @[
+        @"/var/mobile/Media",
+        @"/var/mobile/Media/VCam",
+        @"/var/mobile/Library/Caches/com.lead.s3cam"
+    ];
+    NSArray *exts = @[ @"avi", @"mjpg", @"mjpeg" ];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    for (NSString *dir in dirs) {
+        NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
+        // vcam.avi 优先，其次是任意匹配的文件
+        for (NSString *f in files) {
+            if ([f isEqualToString:@"vcam.avi"]) {
+                return [dir stringByAppendingPathComponent:f];
+            }
+        }
+        for (NSString *f in files) {
+            if ([exts containsObject:f.pathExtension.lowercaseString]) {
+                return [dir stringByAppendingPathComponent:f];
+            }
+        }
+    }
+    return nil;
+}
+
+#pragma mark - 状态
+
+NSString *S3RemoteVideoStatus(void) {
+    S3MjpegReader *mj = [S3MjpegReader shared];
+    NSString *mode = mj.frameCount ? @"mjpeg" : (sSeqFrames ? @"sequence" : @"none");
+    return [NSString stringWithFormat:@"mode=%@ frames=%lu%lu applied=%llu",
+            mode,
+            (unsigned long)mj.frameCount,
+            (unsigned long)sSeqFrames,
+            (unsigned long long)sApplied];
+}
+
+static NSUInteger S3CountSeqFrames(void) {
+    sSeqDir = S3ActiveFrameDir();
+    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sSeqDir error:nil];
     NSUInteger n = 0;
     for (NSString *f in files) if ([f hasSuffix:@".jpg"]) n++;
     return n;
 }
 
-NSString *S3RemoteVideoStatus(void) {
-    char note[128] = {0};
-    uint32_t state = S3VideoShmDecoderState(note, sizeof(note));
-    NSString *src = [sActiveDir isEqualToString:S3ExternalFrameDir] ? @"external" : @"internal";
-    return [NSString stringWithFormat:@"seq=%lu src=%@ applied=%llu state=%u note=%s",
-            (unsigned long)sFrames, src, (unsigned long long)sApplied, state, note];
-}
+#pragma mark - 主入口
 
 BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     if (!pb) return NO;
 
-    BOOL isVideo = S3MediaIsVideo();
-
-    // 判定依据 + 序列状态，一律在 return 之前暴露出来
-    static uint64_t gate = 0;
-    if ((++gate % 60) == 1) {
-        VCamSetRuntimeStatus(@"remoteVideo",
-            [NSString stringWithFormat:@"%@ %@", S3MediaDiagnostic(), S3RemoteVideoStatus()]);
-    }
-    if (!isVideo) return NO;
-
-    // 序列还没准备好就等（首次展开要十几秒）
-    if (sFrames == 0) {
-        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if (now - sLastScan > 1.0) {
-            sLastScan = now;
-            sFrames = S3CountFrames();
-            if (sFrames) sT0 = CACurrentMediaTime();
-        }
-        if (sFrames == 0) return NO;
-    }
-
-    double now = CACurrentMediaTime();
-    if (sT0 == 0) sT0 = now;
-    NSUInteger idx = ((NSUInteger)((now - sT0) * S3_SEQ_FPS)) % sFrames;
-
-    if (!sActiveDir) sActiveDir = S3ActiveFrameDir();
-    NSString *file = [sActiveDir stringByAppendingPathComponent:
-                      [NSString stringWithFormat:@"%05lu.jpg", (unsigned long)idx]];
-    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
-    if (!src) {
-        sFrames = 0;                      // 文件被清了，下一帧重扫
-        return NO;
-    }
-    CGImageRef cg = CGImageSourceCreateImageAtIndex(src, 0, NULL);
-    CFRelease(src);
-    if (!cg) { sFrames = 0; return NO; }
-
     size_t tw = CVPixelBufferGetWidth(pb);
     size_t th = CVPixelBufferGetHeight(pb);
-    if (tw < 2 || th < 2) { CGImageRelease(cg); return NO; }
+    if (tw < 2 || th < 2) return NO;
+
+    S3MjpegReader *mj = [S3MjpegReader shared];
+
+    // ── 1. MJPEG 文件：存在就接管，不看相册选了什么
+    if (!sMjpegScanned) {
+        sMjpegScanned = YES;
+        NSString *found = S3FindMjpegFile();
+        if (found) {
+            if ([mj openPath:found]) {
+                sMjpegPath = found;
+                sT0 = 0;
+                NSLog(@"[S3Cam] mjpeg source: %@ (%lu frames)", found, (unsigned long)mj.frameCount);
+            }
+        }
+    }
+
+    CGImageRef cg = NULL;
+    NSString *source = nil;
+
+    if (mj.frameCount > 0) {
+        double now = CACurrentMediaTime();
+        if (sT0 == 0) sT0 = now;
+        NSUInteger idx = ((NSUInteger)((now - sT0) * S3_SEQ_FPS)) % mj.frameCount;
+        cg = [mj copyImageAtIndex:idx];
+        source = @"mjpeg";
+    } else {
+        // ── 2. 回落到 JPEG 序列（需要 vcam 选中视频）
+        if (!S3MediaIsVideo()) {
+            static uint64_t gate = 0;
+            if ((++gate % 120) == 1) {
+                VCamSetRuntimeStatus(@"remoteVideo",
+                    [NSString stringWithFormat:@"%@ %@", S3MediaDiagnostic(), S3RemoteVideoStatus()]);
+            }
+            return NO;
+        }
+        if (sSeqFrames == 0) {
+            CFAbsoluteTime nowAbs = CFAbsoluteTimeGetCurrent();
+            if (nowAbs - sLastSeqScan > 1.0) {
+                sLastSeqScan = nowAbs;
+                sSeqFrames = S3CountSeqFrames();
+                if (sSeqFrames) sT0 = CACurrentMediaTime();
+            }
+            if (sSeqFrames == 0) return NO;
+        }
+        double now = CACurrentMediaTime();
+        if (sT0 == 0) sT0 = now;
+        NSUInteger idx = ((NSUInteger)((now - sT0) * S3_SEQ_FPS)) % sSeqFrames;
+        NSString *file = [sSeqDir stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"%05lu.jpg", (unsigned long)idx]];
+        CGImageSourceRef src = CGImageSourceCreateWithURL(
+            (__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
+        if (!src) { sSeqFrames = 0; return NO; }
+        cg = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+        CFRelease(src);
+        source = @"sequence";
+    }
+
+    if (!cg) return NO;
 
     CIImage *img = [CIImage imageWithCGImage:cg];
     CGImageRelease(cg);
+    if (!img) return NO;
 
     // 等比填充
     CGRect full = CGRectMake(0, 0, tw, th);
@@ -125,9 +189,8 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
 
     if (ok && (sApplied % 90) == 1) {
         VCamSetRuntimeStatus(@"remoteVideo",
-            [NSString stringWithFormat:@"%@ %@", S3MediaDiagnostic(), S3RemoteVideoStatus()]);
-        NSLog(@"[S3Cam] remote video: frame %lu/%lu applied=%llu",
-              (unsigned long)idx, (unsigned long)sFrames, (unsigned long long)sApplied);
+            [NSString stringWithFormat:@"src=%@ %@", source, S3RemoteVideoStatus()]);
+        NSLog(@"[S3Cam] remote video: %@ applied=%llu", source, (unsigned long long)sApplied);
     }
     return ok;
 }
