@@ -324,9 +324,8 @@ static NSInteger VCamNewestGeometryIndexLocked(void) {
             newestAnySeen = g->lastSeenAt;
             newestAnyIndex = (NSInteger)index;
         }
-        // 主几何必须是预览。曾经试过「谁最近活跃谁优先」，
-        // 结果拍照那条把预览挤掉，相机的活跃缓冲环干脆不注册，画面全是原相机。
-        // 高分辨率缓冲靠 VCAM_HIGHRES_RENDER_INTERVAL（0.15s）跟上就够了。
+        // Prefer an active preview-sized geometry (<= ~5 MP, seen within 1.5s)
+        // over a 12-13 MP still-capture buffer so preview stays at 20-40 ms/frame.
         if (!VCamGeometryIsHighRes(g) && (now - g->lastSeenAt) <= 1.5 && g->lastSeenAt >= newestPreviewSeen) {
             newestPreviewSeen = g->lastSeenAt;
             newestPreviewIndex = (NSInteger)index;
@@ -872,12 +871,8 @@ static CIImage *VCamCreateCompositedImage(VCamMode mode,
     if (fabs(radians) > 0.0001) source = [source imageByApplyingTransform:CGAffineTransformMakeRotation(radians)];
 
     CGRect rotatedExtent = source.extent;
-    // 等比「装进画面」，不用 MAX 铺满。
-    // MAX 会按目标尺寸把素材放大到填满，预览和录像目标尺寸不同就放大不同倍数，
-    // 观感是「录像里被放大了」。MIN 保证整幅可见、比例一致，代价是四周留边。
-    CGFloat fitScale = MIN((CGFloat)targetWidth / MAX(rotatedExtent.size.width, 1.0),
+    CGFloat fitScale = MAX((CGFloat)targetWidth / MAX(rotatedExtent.size.width, 1.0),
                            (CGFloat)targetHeight / MAX(rotatedExtent.size.height, 1.0));
-    if (fitScale > 1.0) fitScale = 1.0;      // 小图不放大
     CGFloat scale = fitScale * zoomValue;
     source = [source imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
     CGRect scaledExtent = source.extent;
