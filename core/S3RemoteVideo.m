@@ -52,6 +52,9 @@ static uint64_t  sBlitSkip = 0;
 static uint64_t  sBlitScale = 0;
 static uint8_t  *sRotBuf = NULL;
 static uint64_t  sFailWhy[8] = {0};   // 0非planar 1平面数 2尺寸 3锁源 4锁目标 5分配 6其他
+static uint32_t  sFailSrcFmt = 0;     // 最近一次 planar 失败时的源格式
+static uint32_t  sFailDstFmt = 0;     // 目标格式
+static size_t    sFailSrcW = 0, sFailSrcH = 0, sFailDstW = 0, sFailDstH = 0;
 static size_t    sRotCap = 0;
 
 static NSUInteger sSeqFrames = 0;
@@ -195,7 +198,16 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 /// 所以不能指望 PC 端对上尺寸，这里必须能缩。
 static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
     if (!src || !dst) return NO;
-    if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) { sFailWhy[0]++; return NO; }
+    if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) {
+        sFailWhy[0]++;
+        // 记下失败时两边的真实格式。planar 失败意味着其中一个是打包格式，
+        // 而打包格式不能按 Y/U/V 平面处理，得另走一条路。
+        sFailSrcFmt = CVPixelBufferGetPixelFormatType(src);
+        sFailDstFmt = CVPixelBufferGetPixelFormatType(dst);
+        sFailSrcW = CVPixelBufferGetWidth(src);  sFailSrcH = CVPixelBufferGetHeight(src);
+        sFailDstW = CVPixelBufferGetWidth(dst);  sFailDstH = CVPixelBufferGetHeight(dst);
+        return NO;
+    }
     if (CVPixelBufferGetPlaneCount(src) < 2 || CVPixelBufferGetPlaneCount(dst) < 2) { sFailWhy[1]++; return NO; }
 
     // vcam 菜单里的旋转设置一直没生效，就是因为这里从没读过它。
@@ -369,6 +381,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
                  (unsigned long long)sFailWhy[0], (unsigned long long)sFailWhy[1],
                  (unsigned long long)sFailWhy[2], (unsigned long long)sFailWhy[3],
                  (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5]]);
+            if (sFailWhy[0] > 0) {
+                VCamSetRuntimeStatus(@"renderFmt",
+                    [NSString stringWithFormat:@"src=%c%c%c%c %zux%zu  dst=%c%c%c%c %zux%zu",
+                     (char)(sFailSrcFmt >> 24), (char)(sFailSrcFmt >> 16),
+                     (char)(sFailSrcFmt >> 8), (char)sFailSrcFmt, sFailSrcW, sFailSrcH,
+                     (char)(sFailDstFmt >> 24), (char)(sFailDstFmt >> 16),
+                     (char)(sFailDstFmt >> 8), (char)sFailDstFmt, sFailDstW, sFailDstH]);
+            }
         }
         if ((sApplied % 90) == 1) {
             S3StreamReceiver *r = [S3StreamReceiver shared];
