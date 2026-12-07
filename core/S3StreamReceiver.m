@@ -262,7 +262,9 @@ static void *S3StreamThread(void *ctx) {
                 } else if (type == 8) {                // PPS
                     _pps = nal;
                     [_decoder setSPS:_sps pps:_pps];
-                } else {
+                } else if (type >= 1 && type <= 5) {
+                    // AVCC 样本里只放 VCL NAL。AUD(9)/SEI(6) 混进去，
+                    // 某些解码器会直接拒帧；SPS/PPS 已经进 format description。
                     uint32_t be = htonl((uint32_t)nalLen);
                     [avcc appendBytes:&be length:4];
                     [avcc appendData:nal];
@@ -277,7 +279,9 @@ static void *S3StreamThread(void *ctx) {
 
     _pesCount++;
     if (avcc.length > 4 && _decoder.ready) {
-        [_decoder decodeAVCC:avcc pts:kCMTimeInvalid];
+        static int64_t sFrameIndex = 0;
+        CMTime pts = CMTimeMake(sFrameIndex++, 30);
+        [_decoder decodeAVCC:avcc pts:pts];
     }
     [self _touchDiag];
 }

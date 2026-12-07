@@ -11,6 +11,7 @@
     NSData *_sps;
     NSData *_pps;
     NSUInteger _decoded;
+    NSUInteger _decodeErrors;
 }
 // C 回调拿不到 @implementation 里的私有 ivar，所以走 property
 @property (nonatomic, weak) id<S3H264DecoderDelegate> vcDelegate;
@@ -104,14 +105,19 @@ static void S3VTDecodeCallback(void *decompressionOutputRefCon,
     CFRelease(block);
     if (st != noErr || !sbuf) return NO;
 
-    VTDecodeFrameFlags flags = kVTDecodeFrame_EnableAsynchronousDecompression;
+    // 同步解码：异步队列里排着不取的话，回调不来，面板上就是 f=0，
+    // 完全看不出是「没送进去」还是「送了没出来」。30fps 下同步解码 <10ms，扛得住。
+    VTDecodeFrameFlags flags = 0;
     VTDecodeInfoFlags infoOut = 0;
     st = VTDecompressionSessionDecodeFrame(_session, sbuf, flags, NULL, &infoOut);
     CFRelease(sbuf);
 
     if (st != noErr) {
-        // -12909 是队列已满，属于正常背压，不算错误
-        if (st != -12909) NSLog(@"[S3Cam] VT decode failed %d", (int)st);
+        _decodeErrors++;
+        if (_decodeErrors <= 5 || (_decodeErrors % 60) == 0) {
+            NSLog(@"[S3Cam] VT decode failed %d (errors=%lu, samples=%lu)",
+                  (int)st, (unsigned long)_decodeErrors, (unsigned long)_decoded);
+        }
         return NO;
     }
     _decoded++;

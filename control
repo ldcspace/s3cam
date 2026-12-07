@@ -1,6 +1,6 @@
 Package: com.lead.s3cam
 Name: S3Cam
-Version: 1.6.3
+Version: 1.6.4
 Architecture: iphoneos-arm64
 Description: Virtual camera with tri-color liveness response. Replaces the camera feed with a photo or video (vcam baseline), then relights the injected frame according to the screen's RGB challenge sequence in real time.
 Maintainer: lead
