@@ -4,6 +4,7 @@
 
 #import "S3StreamReceiver.h"
 #import "S3H264Decoder.h"
+#import "vcam_shared.h"
 #import <pthread.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
@@ -94,6 +95,7 @@ static void *S3StreamThread(void *ctx) {
 }
 
 - (void)_serveLoop {
+    [self _touchDiag];                     // 一进来就写一次，面板立刻能看到 listening
     while (_running) {
         struct sockaddr_in peer;
         socklen_t plen = sizeof(peer);
@@ -111,6 +113,10 @@ static void *S3StreamThread(void *ctx) {
 
         int rcvbuf = 4 << 20;                  // 4 MB 收缓冲，照商业版实测参数
         setsockopt(c, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+        // 5 秒收超时：对端静默时 recv 会一直阻塞，整个 accept 循环跟着停，
+        // 面板上就是「监听在但连不上」。
+        struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         [self _receiveFrom:c];
         close(c);
         NSLog(@"[S3Cam] stream disconnected");
@@ -147,6 +153,7 @@ static void *S3StreamThread(void *ctx) {
         carry = total - off;
         if (carry) memmove(buf, buf + off, carry);
         if (carry > 4096) carry = 0;   // 异常保护
+        [self _touchDiag];             // 边收边报，相机不开也能看到进度
     }
     free(buf);
 }
@@ -246,13 +253,19 @@ static void *S3StreamThread(void *ctx) {
         // Annex-B 起始码 00 00 01 或 00 00 00 01
         if (b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1) {
             NSUInteger nalStart = i + 3;
-            NSUInteger j = nalStart;
-            while (j + 2 < n) {
+            // NAL 默认延伸到 PES 末尾。之前用 while (j+2<n) 收口，
+            // 正常结束（后面没有下一个起始码）时 j 停在 n-2，
+            // 于是最后一个 NAL 恒少 2 字节 —— 单帧 PES 里 slice 就是唯一 NAL，
+            // 每一帧都被截断，解码器照着坏数据当然出不了图像。
+            NSUInteger nalEnd = n;
+            for (NSUInteger j = nalStart; j + 2 < n; j++) {
                 if (b[j] == 0 && b[j + 1] == 0 && (b[j + 2] == 1 ||
-                    (j + 3 < n && b[j + 2] == 0 && b[j + 3] == 1))) break;
-                j++;
+                    (j + 3 < n && b[j + 2] == 0 && b[j + 3] == 1))) {
+                    nalEnd = j;
+                    break;
+                }
             }
-            NSUInteger nalLen = j - nalStart;
+            NSUInteger nalLen = nalEnd - nalStart;
             if (nalLen > 0) {
                 int type = b[nalStart] & 0x1F;
                 NSData *nal = [NSData dataWithBytes:b + nalStart length:nalLen];
@@ -270,7 +283,7 @@ static void *S3StreamThread(void *ctx) {
                     [avcc appendData:nal];
                 }
             }
-            i = j;
+            i = nalEnd;
         } else {
             i++;
         }
@@ -306,6 +319,9 @@ static void *S3StreamThread(void *ctx) {
              (unsigned long)_decoder.decodeAttempts,
              (unsigned long)_decoder.decodeErrors,
              (unsigned long)_frames];
+
+    VCamSetRuntimeStatus(@"remoteVideo", [NSString stringWithFormat:@"conns=%lu %@",
+        (unsigned long)_conns, _diag]);
 }
 
 - (CVPixelBufferRef)copyLatestFrame {
