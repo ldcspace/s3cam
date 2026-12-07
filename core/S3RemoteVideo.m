@@ -146,6 +146,16 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         sStreamStarted = YES;
         [[S3StreamReceiver shared] start];
     }
+
+    // 监听状态必须无条件暴露，否则面板上只看到「未启用」，
+    // 分不清是没监听、没连上、还是连上了没帧。
+    static uint64_t sStreamGate = 0;
+    if ((++sStreamGate % 60) == 1) {
+        S3StreamReceiver *r0 = [S3StreamReceiver shared];
+        VCamSetRuntimeStatus(@"remoteVideo",
+            [NSString stringWithFormat:@"frames=%lu conns=%lu %@",
+             (unsigned long)r0.frames, (unsigned long)r0.connections, r0.diagnostic]);
+    }
     CVPixelBufferRef streamPB = [[S3StreamReceiver shared] copyLatestFrame];
     if (streamPB) {
         S3BlitFrame(streamPB, pb);

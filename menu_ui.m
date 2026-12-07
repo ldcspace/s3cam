@@ -711,7 +711,7 @@ static UILabel *VCamMakeLabel(NSString *text, UIFont *font, UIColor *color) {
         [NSString stringWithFormat:@"渲染路径：%@", runtime[@"renderPipeline"] ?: @"等待中"],
         [NSString stringWithFormat:@"本轮解码送帧数：%@", runtime[@"videoFramesDelivered"] ?: @"—"],
         [NSString stringWithFormat:@"远程视频通道：%@", runtime[@"remoteVideo"] ?: @"未启用"],
-        [NSString stringWithFormat:@"帧来源：%@", runtime[@"remoteVideo"] ?: @"无"],
+        [NSString stringWithFormat:@"视频流：%@", runtime[@"remoteVideo"] ?: @"未启动"],
         @"相机覆盖范围：前置和后置相机的实时预览"
     ]];
     if (hookDetail.length) [lines addObject:[@"钩子详情：" stringByAppendingString:hookDetail]];
