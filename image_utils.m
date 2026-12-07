@@ -117,7 +117,12 @@ static id sStreamStallObserver = nil;
 // per GPU render and stall the serial render queue. Throttle them to 1 Hz and
 // never let them preempt an active preview geometry (<= 2304x1728).
 #define VCAM_HIGHRES_PIXEL_THRESHOLD (2600u * 2000u)
-#define VCAM_HIGHRES_RENDER_INTERVAL 1.0
+// 高分辨率几何（4K 录像 3840x2160、12 MP 拍照）的重渲染间隔。
+// 原来写 1.0 秒：改完旋转/偏移，录像和拍照那条几何要整整一秒才跟上，
+// 观感就是「录像一直是转错的」。预览不受影响（它每分钟有新帧驱动）。
+// 降到 0.15 秒，和 VCAM_SECONDARY_RENDER_INTERVAL 同量级 ——
+// 代价是 4K 缓冲的合成频率上去了，所以下面那条 still-capture 的节流保留。
+#define VCAM_HIGHRES_RENDER_INTERVAL 0.15
 // Render thread synchronously flushes the destination IOSurface via
 // CVPixelBufferLockBaseAddress/UnlockBaseAddress before publishing, so 0.0 s
 // publish delay avoids missing the next camera frame by <4 ms.
