@@ -298,10 +298,14 @@ static void *S3StreamThread(void *ctx) {
 }
 
 - (void)_touchDiag {
-    _diag = [NSString stringWithFormat:@"pat=%lu pmt=%lu vid=%d sps=%lu pps=%lu pes=%lu vt=%d f=%lu",
+    _diag = [NSString stringWithFormat:
+             @"pat=%lu pmt=%lu vid=%d sps=%lu pps=%lu pes=%lu vt=%d dec=%lu err=%lu f=%lu",
              (unsigned long)_patSeen, (unsigned long)_pmtSeen, _videoPID,
              (unsigned long)_sps.length, (unsigned long)_pps.length,
-             (unsigned long)_pesCount, _decoder.ready, (unsigned long)_frames];
+             (unsigned long)_pesCount, _decoder.ready,
+             (unsigned long)_decoder.decodeAttempts,
+             (unsigned long)_decoder.decodeErrors,
+             (unsigned long)_frames];
 }
 
 - (CVPixelBufferRef)copyLatestFrame {

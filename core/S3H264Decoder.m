@@ -12,6 +12,7 @@
     NSData *_pps;
     NSUInteger _decoded;
     NSUInteger _decodeErrors;
+    NSUInteger _attempts;
 }
 // C 回调拿不到 @implementation 里的私有 ivar，所以走 property
 @property (nonatomic, weak) id<S3H264DecoderDelegate> vcDelegate;
@@ -42,6 +43,8 @@ static void S3VTDecodeCallback(void *decompressionOutputRefCon,
 
 - (BOOL)ready { return _session != NULL; }
 - (NSUInteger)decodedFrames { return _decoded; }
+- (NSUInteger)decodeAttempts { return _attempts; }
+- (NSUInteger)decodeErrors { return _decodeErrors; }
 
 - (BOOL)setSPS:(NSData *)sps pps:(NSData *)pps {
     if (sps.length < 4 || pps.length < 2) return NO;
@@ -87,7 +90,11 @@ static void S3VTDecodeCallback(void *decompressionOutputRefCon,
 }
 
 - (BOOL)decodeAVCC:(NSData *)avcc pts:(CMTime)pts {
-    if (!_session || !_fmt || avcc.length < 5) return NO;
+    _attempts++;
+    if (!_session || !_fmt || avcc.length < 5) {
+        _decodeErrors++;
+        return NO;
+    }
 
     CMBlockBufferRef block = NULL;
     OSStatus st = CMBlockBufferCreateWithMemoryBlock(
@@ -115,12 +122,11 @@ static void S3VTDecodeCallback(void *decompressionOutputRefCon,
     if (st != noErr) {
         _decodeErrors++;
         if (_decodeErrors <= 5 || (_decodeErrors % 60) == 0) {
-            NSLog(@"[S3Cam] VT decode failed %d (errors=%lu, samples=%lu)",
-                  (int)st, (unsigned long)_decodeErrors, (unsigned long)_decoded);
+            NSLog(@"[S3Cam] VT decode failed %d (errors=%lu attempts=%lu decoded=%lu)",
+                  (int)st, (unsigned long)_decodeErrors, (unsigned long)_attempts, (unsigned long)_decoded);
         }
         return NO;
     }
-    _decoded++;
     return YES;
 }
 

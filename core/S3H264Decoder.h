@@ -35,5 +35,7 @@
 
 @property (nonatomic, readonly) BOOL ready;
 @property (nonatomic, readonly) NSUInteger decodedFrames;
+@property (nonatomic, readonly) NSUInteger decodeAttempts;
+@property (nonatomic, readonly) NSUInteger decodeErrors;
 
 @end
