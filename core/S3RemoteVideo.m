@@ -193,6 +193,38 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 
 
 
+
+/// 交错 CbCr 平面的 90 度倍数旋转，手写。
+/// vImage 没有 CbCr8 的旋转函数（只有 Planar8 / ARGB8888 / CbCr16F），
+/// 而用 Planar8 转会把每对 Cb/Cr 拆成两半，颜色就散了。
+/// 这里按 2 字节样本整体搬运，Cb 和 Cr 永远待在一起。
+static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quarterTurns) {
+    if (!src || !dst || !src->data || !dst->data) return;
+    size_t sw = src->width, sh = src->height;      // 以 CbCr 对为单位
+    size_t dw = dst->width, dh = dst->height;
+    const uint8_t *s8 = (const uint8_t *)src->data;
+    uint8_t *d8 = (uint8_t *)dst->data;
+    int q = ((quarterTurns % 4) + 4) % 4;
+
+    for (size_t y = 0; y < dh; y++) {
+        uint8_t *drow = d8 + y * dst->rowBytes;
+        for (size_t x = 0; x < dw; x++) {
+            size_t sx = 0, sy = 0;
+            switch (q) {
+                case 1: sx = y;             sy = sh - 1 - x; break;   // 90 CW
+                case 2: sx = sw - 1 - x;    sy = sh - 1 - y; break;   // 180
+                case 3: sx = sw - 1 - y;    sy = x;          break;   // 270
+                default: sx = x;            sy = y;          break;
+            }
+            if (sx >= sw || sy >= sh) continue;
+            const uint8_t *sp = s8 + sy * src->rowBytes + sx * 2;
+            uint8_t *dp = drow + x * 2;
+            dp[0] = sp[0];
+            dp[1] = sp[1];
+        }
+    }
+}
+
 /// 最近邻缩放：不做插值，直接按比例取源像素。
 /// vImageScale_Planar8 是高质量重采样，后摄 1440x1080 输出要几毫秒到十几毫秒，
 /// 在 30fps 的采集回调里就是掉帧的来源。而下游是刷脸检测，
@@ -334,10 +366,7 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
                                       .width = rw, .rowBytes = rw };
             }
             if (p == 1) {
-                // 交错 CbCr 每个样本 2 字节，按 16 位平面转正好，
-            // 既不会把 Cb/Cr 拆开，也不需要 CbCr8 专用旋转（vImage 没有这个函数）。
-            vImage_Buffer sb16 = sb;
-            vImageRotate90_Planar16(&sb16, &rb, (uint8_t)(rot / 90), 0, kvImageNoFlags);
+                S3RotateCbCr(&sb, &rb, rot / 90);
             } else {
                 vImageRotate90_Planar8(&sb, &rb, (uint8_t)(rot / 90), 0, kvImageNoFlags);
             }
