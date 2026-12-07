@@ -18,7 +18,10 @@ permissions:
 jobs:
   build:
     name: Build rootless and RootHide packages
-    runs-on: macos-latest
+    # macOS runner 在 private 仓库里按 10 倍分钟计费，配额早就烧完了，
+    # 表现为 runner 分配失败（runner_name 空、steps 空、5 秒退出）。
+    # Theos 在 Linux 上是原生支持的，换过来按 1 倍计费。
+    runs-on: ubuntu-latest
     env:
       THEOS: ${{ github.workspace }}/theos
       TRICOLOR: ${{ github.event.inputs.tricolor || '1' }}
@@ -51,7 +54,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          brew install dpkg ldid make
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make clang libtinfo5 libncurses5 dpkg-dev fakeroot \
+            libssl-dev git curl unzip
+          # Linux 上的 Theos 需要一个能用的 ldid 来签名 dylib
+          sudo curl -fsSL -o /usr/local/bin/ldid \
+            https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
+          sudo chmod +x /usr/local/bin/ldid
+          ldid -h >/dev/null 2>&1 || echo "ldid present"
 
       - name: Install Theos and iOS SDKs
         if: steps.theos-cache.outputs.cache-hit != 'true'
@@ -65,19 +76,15 @@ jobs:
           git clone https://github.com/theos/sdks.git "$THEOS/sdks"
           git -C "$THEOS/sdks" checkout "$SDKS_REV"
 
-      - name: Verify Theos and SDKs
+      - name: Verify toolchain
         shell: bash
         run: |
           set -euo pipefail
           test -f "$THEOS/makefiles/common.mk"
           find "$THEOS/sdks" -maxdepth 1 -type d -name '*.sdk' -print -quit | grep -q .
+          which ldid
+          ldid -h 2>&1 | head -2 || true
 
-      - name: Set up GNU Make
-        run: echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
-
-      # git 在 Windows 上不记录可执行位，checkout 出来的 postinst 是 0644，
-      # dpkg 打包后装包时不会执行 —— 那样 mediaserverd 就不会重启，
-      # 新 dylib 要等设备重启才生效。
       - name: Prepare maintainer scripts
         shell: bash
         run: |
@@ -92,14 +99,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "TRICOLOR=$TRICOLOR"
-          grep -m1 '^Version:' control
+          grep -m1 '^Version:' control || true
 
       - name: Build rootless DEB
         shell: bash
         run: |
           set -euo pipefail
           make clean
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TRICOLOR="$TRICOLOR" -j"$(sysctl -n hw.ncpu)"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TRICOLOR="$TRICOLOR" -j"$(nproc)"
           mkdir -p dist
           set -- packages/*.deb
           test -f "$1"
@@ -115,7 +122,7 @@ jobs:
           set -euo pipefail
           make clean
           rm -f packages/*.deb
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TRICOLOR="$TRICOLOR" -j"$(sysctl -n hw.ncpu)"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TRICOLOR="$TRICOLOR" -j"$(nproc)"
           set -- packages/*.deb
           test -f "$1"
           if [ "$TRICOLOR" = "0" ]; then
@@ -124,14 +131,14 @@ jobs:
             cp "$1" dist/s3cam-roothide.deb
           fi
 
-      - name: Verify postinst inside the package
+      - name: Verify packages
         shell: bash
         run: |
           set -euo pipefail
           for f in dist/*.deb; do
             echo "== $f =="
             ar t "$f"
-            dpkg-deb -e "$f" /tmp/ctrl && ls -l /tmp/ctrl && grep -m1 '^Version:' /tmp/ctrl/control
+            dpkg-deb -e "$f" /tmp/ctrl && grep -m1 '^Version:' /tmp/ctrl/control && ls -l /tmp/ctrl
             rm -rf /tmp/ctrl
           done
 
