@@ -1,7 +1,7 @@
 #import "image_utils.h"
 
 // 每次构建换一个值，用来判断 mediaserverd 里的 dylib 到底有没有换新
-#define S3CAM_BUILD_STAMP @"1.6.1"
+#define S3CAM_BUILD_STAMP @"1.6.2"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif

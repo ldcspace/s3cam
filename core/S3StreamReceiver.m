@@ -33,6 +33,10 @@
 
     NSUInteger _conns;
     NSUInteger _frames;
+    NSUInteger _patSeen;
+    NSUInteger _pmtSeen;
+    NSUInteger _tsPackets;
+    NSUInteger _pesCount;
     NSString *_diag;
 }
 @end
@@ -115,6 +119,15 @@ static void *S3StreamThread(void *ctx) {
 }
 
 - (void)_receiveFrom:(int)fd {
+    // 新连接从零开始：PID、SPS/PPS、PES 残留全部清掉。
+    // 之前 conns 会变成 2（ffmpeg 重连），旧 PID 留着会一直匹配不上。
+    _pmtPID = -1;
+    _videoPID = -1;
+    _sps = nil;
+    _pps = nil;
+    [_pes setLength:0];
+    [_decoder close];
+
     uint8_t *buf = malloc(65536);
     if (!buf) return;
     NSUInteger carry = 0;
@@ -156,8 +169,19 @@ static void *S3StreamThread(void *ctx) {
     int plen = S3_TS_PACKET - off;
     if (plen <= 0) return;
 
-    if (pid == 0) { [self _parsePAT:payload len:plen]; return; }
-    if (pid == _pmtPID) { [self _parsePMT:payload len:plen]; return; }
+    // pointer_field 只在 PUSI=1 时存在。不检查就会把普通负载当成 section 头，
+    // 把 pmt_pid 算成垃圾值，之后真正的 PMT 全部错过 —— 这就是 frames=0 的原因。
+    if (pid == 0) {
+        _tsPackets++;
+        if (pusi) { _patSeen++; [self _parsePAT:payload len:plen]; }
+        [self _touchDiag];
+        return;
+    }
+    if (pid == _pmtPID) {
+        if (pusi) { _pmtSeen++; [self _parsePMT:payload len:plen]; }
+        [self _touchDiag];
+        return;
+    }
 
     // 视频 PES
     if (pusi) {
@@ -251,9 +275,11 @@ static void *S3StreamThread(void *ctx) {
     }
     [_pes setLength:0];
 
+    _pesCount++;
     if (avcc.length > 4 && _decoder.ready) {
         [_decoder decodeAVCC:avcc pts:kCMTimeInvalid];
     }
+    [self _touchDiag];
 }
 
 #pragma mark - 解码回调
@@ -265,6 +291,13 @@ static void *S3StreamThread(void *ctx) {
     _latest = CVPixelBufferRetain(px);
     _frames++;
     pthread_mutex_unlock(&_frameLock);
+}
+
+- (void)_touchDiag {
+    _diag = [NSString stringWithFormat:@"pat=%lu pmt=%lu vid=%d sps=%lu pps=%lu pes=%lu vt=%d f=%lu",
+             (unsigned long)_patSeen, (unsigned long)_pmtSeen, _videoPID,
+             (unsigned long)_sps.length, (unsigned long)_pps.length,
+             (unsigned long)_pesCount, _decoder.ready, (unsigned long)_frames];
 }
 
 - (CVPixelBufferRef)copyLatestFrame {
