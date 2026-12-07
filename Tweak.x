@@ -1,7 +1,6 @@
-#import "image_utils.h"
+﻿#import "image_utils.h"
 
-// 每次构建换一个值，用来判断 mediaserverd 里的 dylib 到底有没有换新
-#define S3CAM_BUILD_STAMP @"1.6.4"
+// 姣忔鏋勫缓鎹竴涓€硷紝鐢ㄦ潵鍒ゆ柇 mediaserverd 閲岀殑 dylib 鍒板簳鏈夋病鏈夋崲鏂?#define S3CAM_BUILD_STAMP @"1.6.5"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -56,12 +55,10 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
         drawReplacementOntoBuffer(imageBuffer);
-        // vcam 的视频解码在本进程里会 -11800（VideoToolbox 的 XPC 打回自己），
-        // 帧改由 SpringBoard 解码后经共享内存送来。照片模式这里直接跳过。
-        S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        // vcam 鐨勮棰戣В鐮佸湪鏈繘绋嬮噷浼?-11800锛圴ideoToolbox 鐨?XPC 鎵撳洖鑷繁锛夛紝
+        // 甯ф敼鐢?SpringBoard 瑙ｇ爜鍚庣粡鍏变韩鍐呭瓨閫佹潵銆傜収鐗囨ā寮忚繖閲岀洿鎺ヨ烦杩囥€?        S3ApplyRemoteVideoIfNeeded(imageBuffer);
 #ifndef S3_TRICOLOR_OFF
-        // vcam 已经把替换帧写进去了，这里在它上面按屏幕光再照亮一次。
-        S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
+        // vcam 宸茬粡鎶婃浛鎹㈠抚鍐欒繘鍘讳簡锛岃繖閲屽湪瀹冧笂闈㈡寜灞忓箷鍏夊啀鐓т寒涓€娆°€?        S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
 #endif
     }
 
@@ -128,10 +125,7 @@ static void VCamTryInstallCaptureHook(void) {
         VCamResetRuntimeStatus();
         VCamStartReplacementMedia();
 
-        // 监听必须在进程加载时就起来，不能等第一帧采集回调。
-        // 之前放在 emitSampleBuffer 里，相机不打开就永远不监听，
-        // PC 那边连不上，面板上只显示「未启动」，看不出为什么。
-        [[S3StreamReceiver shared] start];
+        // 鐩戝惉蹇呴』鍦ㄨ繘绋嬪姞杞芥椂灏辫捣鏉ワ紝涓嶈兘绛夌涓€甯ч噰闆嗗洖璋冦€?        // 涔嬪墠鏀惧湪 emitSampleBuffer 閲岋紝鐩告満涓嶆墦寮€灏辨案杩滀笉鐩戝惉锛?        // PC 閭ｈ竟杩炰笉涓婏紝闈㈡澘涓婂彧鏄剧ず銆屾湭鍚姩銆嶏紝鐪嬩笉鍑轰负浠€涔堛€?        [[S3StreamReceiver shared] start];
         NSString *streamAddr = [S3StreamReceiver localAddress];
         VCamSetRuntimeStatus(@"remoteVideo",
             [NSString stringWithFormat:@"listening %@:5000", streamAddr]);
