@@ -250,8 +250,23 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst) {
         size_t oy = (p == 0) ? offY : (offY / 2);
 
         vImage_Buffer sb = { .data = sp, .height = ph, .width = pw, .rowBytes = sr };
-        vImage_Buffer db = { .data = dp + oy * dr + ox, .height = tph, .width = tpw, .rowBytes = dr };
-        vImageScale_Planar8(&sb, &db, NULL, kvImageNoFlags);
+        vImage_Buffer db;
+        db.height   = tph;
+        db.width    = tpw;
+        db.rowBytes = dr;
+
+        if (p == 0) {
+            // Y 平面：每样本 1 字节
+            db.data = dp + oy * dr + ox;
+            vImageScale_Planar8(&sb, &db, NULL, kvImageNoFlags);
+        } else {
+            // UV 平面是交错的 CbCr，每个样本 2 字节。
+            // 用 Planar8 缩它等于把 Cb 和 Cr 当成两张独立灰度图分别缩，
+            // 色彩信息被打散，画面就只剩亮度 —— 这就是变黑白的原因。
+            // CbCr8 按 2 字节样本处理，色度才不会丢。
+            db.data = dp + oy * dr + ox * 2;
+            vImageScale_CbCr8(&sb, &db, NULL, kvImageNoFlags);
+        }
     }
     }
 
