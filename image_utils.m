@@ -324,9 +324,11 @@ static NSInteger VCamNewestGeometryIndexLocked(void) {
             newestAnySeen = g->lastSeenAt;
             newestAnyIndex = (NSInteger)index;
         }
-        // Prefer an active preview-sized geometry (<= ~5 MP, seen within 1.5s)
-        // over a 12-13 MP still-capture buffer so preview stays at 20-40 ms/frame.
-        if (!VCamGeometryIsHighRes(g) && (now - g->lastSeenAt) <= 1.5 && g->lastSeenAt >= newestPreviewSeen) {
+        // 原实现把高分辨率缓冲排除在 newest 之外（避免 12-13 MP 拍照缓冲拖慢预览），
+        // 后果是录像/拍照永远被当成副流，走最慢的渲染路径：
+        // 改旋转要等一个节流周期，切换素材时先输出原相机再慢慢跳回注入画面。
+        // 改成「谁最近活跃谁就是主几何」，让正在录制/拍照的那条拿到全速渲染。
+        if ((now - g->lastSeenAt) <= 1.5 && g->lastSeenAt >= newestPreviewSeen) {
             newestPreviewSeen = g->lastSeenAt;
             newestPreviewIndex = (NSInteger)index;
         }
@@ -871,8 +873,12 @@ static CIImage *VCamCreateCompositedImage(VCamMode mode,
     if (fabs(radians) > 0.0001) source = [source imageByApplyingTransform:CGAffineTransformMakeRotation(radians)];
 
     CGRect rotatedExtent = source.extent;
-    CGFloat fitScale = MAX((CGFloat)targetWidth / MAX(rotatedExtent.size.width, 1.0),
+    // 等比「装进画面」，不用 MAX 铺满。
+    // MAX 会按目标尺寸把素材放大到填满，预览和录像目标尺寸不同就放大不同倍数，
+    // 观感是「录像里被放大了」。MIN 保证整幅可见、比例一致，代价是四周留边。
+    CGFloat fitScale = MIN((CGFloat)targetWidth / MAX(rotatedExtent.size.width, 1.0),
                            (CGFloat)targetHeight / MAX(rotatedExtent.size.height, 1.0));
+    if (fitScale > 1.0) fitScale = 1.0;      // 小图不放大
     CGFloat scale = fitScale * zoomValue;
     source = [source imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
     CGRect scaledExtent = source.extent;
