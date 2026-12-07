@@ -1,4 +1,4 @@
-﻿#import "image_utils.h"
+#import "image_utils.h"
 
 // 姣忔鏋勫缓鎹竴涓€硷紝鐢ㄦ潵鍒ゆ柇 mediaserverd 閲岀殑 dylib 鍒板簳鏈夋病鏈夋崲鏂?#define S3CAM_BUILD_STAMP @"1.6.5"
 #ifndef S3_TRICOLOR_OFF

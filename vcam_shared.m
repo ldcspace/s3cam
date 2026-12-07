@@ -1,4 +1,4 @@
-﻿#import "vcam_shared.h"
+#import "vcam_shared.h"
 #import <sys/stat.h>
 #import <notify.h>
 #import <time.h>
