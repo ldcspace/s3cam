@@ -324,11 +324,10 @@ static NSInteger VCamNewestGeometryIndexLocked(void) {
             newestAnySeen = g->lastSeenAt;
             newestAnyIndex = (NSInteger)index;
         }
-        // 原实现把高分辨率缓冲排除在 newest 之外（避免 12-13 MP 拍照缓冲拖慢预览），
-        // 后果是录像/拍照永远被当成副流，走最慢的渲染路径：
-        // 改旋转要等一个节流周期，切换素材时先输出原相机再慢慢跳回注入画面。
-        // 改成「谁最近活跃谁就是主几何」，让正在录制/拍照的那条拿到全速渲染。
-        if ((now - g->lastSeenAt) <= 1.5 && g->lastSeenAt >= newestPreviewSeen) {
+        // 主几何必须是预览。曾经试过「谁最近活跃谁优先」，
+        // 结果拍照那条把预览挤掉，相机的活跃缓冲环干脆不注册，画面全是原相机。
+        // 高分辨率缓冲靠 VCAM_HIGHRES_RENDER_INTERVAL（0.15s）跟上就够了。
+        if (!VCamGeometryIsHighRes(g) && (now - g->lastSeenAt) <= 1.5 && g->lastSeenAt >= newestPreviewSeen) {
             newestPreviewSeen = g->lastSeenAt;
             newestPreviewIndex = (NSInteger)index;
         }
@@ -890,22 +889,6 @@ static CIImage *VCamCreateCompositedImage(VCamMode mode,
     translateX += offsetXValue * (CGFloat)targetWidth;
     translateY -= offsetYValue * (CGFloat)targetHeight;
     source = [source imageByApplyingTransform:CGAffineTransformMakeTranslation(translateX, translateY)];
-
-    // 每条几何合成时把自己实际用的参数报出来。
-    // 录像转错方向这件事，缺的一直是这组运行时数值：素材自身的
-    // preferredTransform 和用户设的 rotation 会叠加，只有看到真实值
-    // 才能判断是叠加了两次，还是根本没叠加。
-    {
-        static NSUInteger sDiagTick = 0;
-        if ((sDiagTick++ % 20) == 0) {
-            VCamSetRuntimeStatus(@"geomDiag",
-                [NSString stringWithFormat:@"%zux%zu rot=%ld content=%.0fx%.0f scale=%.3f off=%.2f/%.2f tf=%d",
-                 targetWidth, targetHeight, (long)rotationValue,
-                 rotatedExtent.size.width, rotatedExtent.size.height,
-                 scale, offsetXValue, offsetYValue,
-                 CGAffineTransformIsIdentity(videoTransform) ? 0 : 1]);
-        }
-    }
 
     CGRect placedExtent = source.extent;
     if (CGRectIsEmpty(placedExtent) || CGRectIsInfinite(placedExtent) || !CGRectIntersectsRect(placedExtent, targetRect)) {
