@@ -305,17 +305,21 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
     size_t eh = (rot == 90 || rot == 270) ? sw : sh;
     double sx = (double)dw / (double)ew;
     double sy = (double)dh / (double)eh;
-    double scale = (sx > sy) ? sx : sy;        // 取大的，保证铺满
-    size_t outW = dw, outH = dh;               // 输出覆盖整块目标
+    // 退回「等比装进画面」：不放大、不裁切，四周留边。
+    // 之前改成铺满会把脸放大到失真，观感更差。
+    double scale = (sx < sy) ? sx : sy;
+    if (scale > 1.0) scale = 1.0;              // 小图不放大
+    size_t outW = (size_t)(ew * scale);
+    size_t outH = (size_t)(eh * scale);
+    if (outW > dw) outW = dw;
+    if (outH > dh) outH = dh;
 
     if (outW >= 2 && outH >= 2) {
 
-    size_t offX = 0, offY = 0;                 // 无黑边，从左上开始铺
-    // 源上要取的区域：目标尺寸 ÷ 放大倍数，居中
-    size_t cropW = (size_t)(dw / scale);
-    size_t cropH = (size_t)(dh / scale);
-    size_t cropX = (ew > cropW) ? (ew - cropW) / 2 : 0;
-    size_t cropY = (eh > cropH) ? (eh - cropH) / 2 : 0;
+    size_t offX = (dw - outW) / 2;
+    size_t offY = (dh - outH) / 2;
+    // 整幅源缩到 outW x outH，不做裁切
+    size_t cropW = ew, cropH = eh, cropX = 0, cropY = 0;
 
     // 每个平面各缩一次。UV 平面的尺寸是 Y 的一半，比例照搬。
     for (int p = 0; p < 2; p++) {

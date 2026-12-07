@@ -1,4 +1,5 @@
 #import "vcam_menu.h"
+#import "core/S3Config.h"
 #import "vcam_shared.h"
 #import <PhotosUI/PhotosUI.h>
 #import <AVFoundation/AVFoundation.h>
@@ -175,6 +176,7 @@ static UILabel *VCamMakeLabel(NSString *text, UIFont *font, UIColor *color) {
     UIStackView *_settingsContainer;
     UILabel *_movementStepLabel;
     UILabel *_zoomStepLabel;
+    UIButton *_rotateButton;
     UISlider *_movementStepSlider;
     UISlider *_zoomStepSlider;
     UIButton *_backdrop;
@@ -335,6 +337,9 @@ static UILabel *VCamMakeLabel(NSString *text, UIFont *font, UIColor *color) {
     [_movementStepSlider addTarget:self action:@selector(movementStepChanged:) forControlEvents:UIControlEventValueChanged];
     [_settingsContainer addArrangedSubview:_movementStepSlider];
 
+    _rotateButton = VCamMakeButton(@"旋转画面 0°", [UIColor colorWithWhite:1 alpha:0.12], self, @selector(cycleRotation));
+    [_settingsContainer addArrangedSubview:_rotateButton];
+
     _zoomStepLabel = VCamMakeLabel(@"每次缩放", [UIFont systemFontOfSize:12 weight:UIFontWeightMedium], [UIColor colorWithWhite:1 alpha:0.82]);
     [_settingsContainer addArrangedSubview:_zoomStepLabel];
     _zoomStepSlider = [[UISlider alloc] init];
@@ -402,6 +407,39 @@ static UILabel *VCamMakeLabel(NSString *text, UIFont *font, UIColor *color) {
     UIView *view = [[UIView alloc] init];
     view.translatesAutoresizingMaskIntoConstraints = NO;
     return view;
+}
+
+
+#pragma mark - 旋转控制
+
+// 菜单原本只有「选择素材 / 开关替换 / 悬浮控件 / 设置」，没有旋转。
+// 注入侧读的是 S3 自己的 plist（com.lead.s3cam.plist 的 Rotation），
+// 所以这里直接改那份，改完立刻生效，不用重启相机。
+static NSInteger VCamCurrentRotation(void) {
+    NSString *path = S3ConfigPathValue();
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:path] ?: @{};
+    return ([d[@"Rotation"] integerValue] % 360 + 360) % 360;
+}
+
+- (void)cycleRotation {
+    static const NSInteger steps[] = {0, 90, 180, 270};
+    NSInteger cur = VCamCurrentRotation();
+    NSInteger next = 0;
+    for (int i = 0; i < 4; i++) {
+        if (steps[i] == cur) { next = steps[(i + 1) % 4]; break; }
+    }
+
+    NSString *path = S3ConfigPathValue();
+    NSMutableDictionary *d = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
+    d[@"Rotation"] = @(next);
+    [d writeToFile:path atomically:YES];
+
+    // 让 mediaserverd 重新读配置
+    notify_post(S3ConfigChangedNotification.UTF8String);
+
+    [_rotateButton setTitle:[NSString stringWithFormat:@"旋转画面 %ld°", (long)next]
+                   forState:UIControlStateNormal];
+    NSLog(@"[S3Cam] rotation -> %ld", (long)next);
 }
 
 - (void)setupFloatingControl {
