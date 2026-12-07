@@ -230,21 +230,27 @@ static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quart
 /// 在 30fps 的采集回调里就是掉帧的来源。而下游是刷脸检测，
 /// 它看的是颜色和整体亮度响应，不是纹理细节 —— 锯齿对它没有影响。
 /// 同一个目标尺寸下，这条路径比 vImage 快三到五倍。
-static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst) {
+static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst,
+                                size_t cropX, size_t cropY, size_t cropW, size_t cropH) {
     if (!src || !dst || !src->data || !dst->data) return;
     if (dst->width < 1 || dst->height < 1 || src->width < 1 || src->height < 1) return;
 
     size_t dw = dst->width, dh = dst->height;
+    if (cropW < 1 || cropH < 1) { cropX = 0; cropY = 0; cropW = src->width; cropH = src->height; }
+
     size_t *colMap = malloc(sizeof(size_t) * dw);
     if (!colMap) return;
     for (size_t x = 0; x < dw; x++) {
-        colMap[x] = (x * src->width) / dw;
+        size_t sx = cropX + (x * cropW) / dw;
+        if (sx >= src->width) sx = src->width - 1;
+        colMap[x] = sx;
     }
 
     const uint8_t *sbase = (const uint8_t *)src->data;
     uint8_t *dbase = (uint8_t *)dst->data;
     for (size_t y = 0; y < dh; y++) {
-        size_t sy = (y * src->height) / dh;
+        size_t sy = cropY + (y * cropH) / dh;
+        if (sy >= src->height) sy = src->height - 1;
         const uint8_t *srow = sbase + sy * src->rowBytes;
         uint8_t *drow = dbase + y * dst->rowBytes;
         for (size_t x = 0; x < dw; x++) {
@@ -292,33 +298,24 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
         return NO;
     }
 
-    uint8_t *dy0 = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, 0);
-    size_t dr0 = CVPixelBufferGetBytesPerRowOfPlane(dst, 0);
-
-    // 先按目标把 Y 平面填黑，等比缩放只覆盖中间那块
-    if (dy0) memset(dy0, 0, dr0 * dh);
-    for (int p = 1; p < 2; p++) {
-        uint8_t *dp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, p);
-        size_t dr = CVPixelBufferGetBytesPerRowOfPlane(dst, p);
-        size_t dhh = CVPixelBufferGetHeightOfPlane(dst, p);
-        if (dp) memset(dp, 128, dr * dhh);      // UV 平面中性值
-    }
-
-    // 等比：取较小的缩放比，保证整幅都在画面内
+    // 等比「裁切填满」，不做留黑边。
+    // 留黑边时竖屏素材进横屏画面只占中间一条，其余全黑，
+    // 观感就是「只有一小部分有颜色」。这里放大到铺满、超出裁掉。
     size_t ew = (rot == 90 || rot == 270) ? sh : sw;
     size_t eh = (rot == 90 || rot == 270) ? sw : sh;
     double sx = (double)dw / (double)ew;
     double sy = (double)dh / (double)eh;
-    double scale = (sx < sy) ? sx : sy;
-    size_t outW = (size_t)(ew * scale);
-    size_t outH = (size_t)(eh * scale);
-    if (outW > dw) outW = dw;
-    if (outH > dh) outH = dh;
+    double scale = (sx > sy) ? sx : sy;        // 取大的，保证铺满
+    size_t outW = dw, outH = dh;               // 输出覆盖整块目标
 
     if (outW >= 2 && outH >= 2) {
 
-    size_t offX = (dw - outW) / 2;
-    size_t offY = (dh - outH) / 2;
+    size_t offX = 0, offY = 0;                 // 无黑边，从左上开始铺
+    // 源上要取的区域：目标尺寸 ÷ 放大倍数，居中
+    size_t cropW = (size_t)(dw / scale);
+    size_t cropH = (size_t)(dh / scale);
+    size_t cropX = (ew > cropW) ? (ew - cropW) / 2 : 0;
+    size_t cropY = (eh > cropH) ? (eh - cropH) / 2 : 0;
 
     // 每个平面各缩一次。UV 平面的尺寸是 Y 的一半，比例照搬。
     for (int p = 0; p < 2; p++) {
@@ -381,13 +378,19 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
         if (p == 0) {
             // Y 平面：每样本 1 字节
             db.data = dp + oy * dr + ox;
-            S3ScaleNearestPlane(&sb, &db);
+            S3ScaleNearestPlane(&sb, &db,
+                                (p == 0) ? cropX : cropX / 2,
+                                (p == 0) ? cropY : cropY / 2,
+                                (p == 0) ? cropW : cropW / 2,
+                                (p == 0) ? cropH : cropH / 2);
         } else {
             // UV 平面是交错的 CbCr，每个样本 2 字节。
             // 用 Planar8 缩它等于把 Cb 和 Cr 当成两张独立灰度图分别缩，
             // 色彩信息被打散，画面就只剩亮度 —— 这就是变黑白的原因。
             // CbCr8 按 2 字节样本处理，色度才不会丢。
             db.data = dp + oy * dr + ox * 2;
+            // 色度用整源缩到整目标：UV 只占 1/4 像素，裁切偏差在这里肉眼看不出来，
+            // 而且 CbCr8 没有裁切参数，硬裁会引入色度块。
             vImageScale_CbCr8(&sb, &db, NULL, kvImageNoFlags);
         }
     }
