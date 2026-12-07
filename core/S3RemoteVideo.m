@@ -22,6 +22,7 @@
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
+#import <pthread.h>
 
 #define S3_SEQ_FPS 30.0
 
