@@ -56,8 +56,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            make clang libtinfo5 libncurses5 dpkg-dev fakeroot \
-            libssl-dev git curl unzip
+            make clang dpkg-dev fakeroot libssl-dev git curl unzip xz-utils
           # Linux 上的 Theos 需要一个能用的 ldid 来签名 dylib
           sudo curl -fsSL -o /usr/local/bin/ldid \
             https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
