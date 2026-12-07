@@ -334,7 +334,10 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
                                       .width = rw, .rowBytes = rw };
             }
             if (p == 1) {
-                vImageRotate90_CbCr8(&sb, &rb, (uint8_t)(rot / 90), 0, kvImageNoFlags);
+                // 交错 CbCr 每个样本 2 字节，按 16 位平面转正好，
+            // 既不会把 Cb/Cr 拆开，也不需要 CbCr8 专用旋转（vImage 没有这个函数）。
+            vImage_Buffer sb16 = sb;
+            vImageRotate90_Planar16(&sb16, &rb, (uint8_t)(rot / 90), 0, kvImageNoFlags);
             } else {
                 vImageRotate90_Planar8(&sb, &rb, (uint8_t)(rot / 90), 0, kvImageNoFlags);
             }
@@ -366,104 +369,6 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
     return YES;
 }
 
-
-/// 目标 buffer 是打包格式（yuvs / 422 交错）时的通路。
-/// 后摄采集就是这个格式，它不是双平面，不能按 Y/UV 平面处理。
-/// 走一趟 RGB：420f → BGRA → 旋转 → 缩放 → yuvs。
-/// 比平面路径贵，但总比整帧丢掉强（丢掉就是一帧真实画面混进来）。
-static uint8_t *sPackedA = NULL;   static size_t sPackedACap = 0;
-static uint8_t *sPackedB = NULL;   static size_t sPackedBCap = 0;
-
-static BOOL S3BlitToPacked(CVPixelBufferRef src, CVPixelBufferRef dst, int rot) {
-    if (!src || !dst) return NO;
-    if (CVPixelBufferIsPlanar(dst)) return NO;
-    if (!CVPixelBufferIsPlanar(src)) return NO;
-
-    size_t sw = CVPixelBufferGetWidth(src),  sh = CVPixelBufferGetHeight(src);
-    size_t dw = CVPixelBufferGetWidth(dst),  dh = CVPixelBufferGetHeight(dst);
-    if (sw < 2 || sh < 2 || dw < 2 || dh < 2) return NO;
-
-    if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
-
-    size_t srcARGBBytes = sw * sh * 4;
-    if (srcARGBBytes > sPackedACap) {
-        uint8_t *nb = realloc(sPackedA, srcARGBBytes);
-        if (!nb) { CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly); return NO; }
-        sPackedA = nb; sPackedACap = srcARGBBytes;
-    }
-    size_t dstARGBBytes = dw * dh * 4;
-    if (dstARGBBytes > sPackedBCap) {
-        uint8_t *nb = realloc(sPackedB, dstARGBBytes);
-        if (!nb) { CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly); return NO; }
-        sPackedB = nb; sPackedBCap = dstARGBBytes;
-    }
-
-    const vImage_Buffer yb = {
-        .data = CVPixelBufferGetBaseAddressOfPlane(src, 0),
-        .height = sh, .width = sw,
-        .rowBytes = CVPixelBufferGetBytesPerRowOfPlane(src, 0)
-    };
-    const vImage_Buffer cbcr = {
-        .data = CVPixelBufferGetBaseAddressOfPlane(src, 1),
-        .height = sh / 2, .width = sw / 2,
-        .rowBytes = CVPixelBufferGetBytesPerRowOfPlane(src, 1)
-    };
-
-    vImage_Buffer a = { .data = sPackedA, .height = sh, .width = sw, .rowBytes = sw * 4 };
-    vImage_Error e = vImageConvert_420YpCbCr8BiPlanarToARGB8888(
-        &yb, &cbcr, &a, NULL, 0, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-        kCVImageBufferColorPrimaries_ITU_R_709_2,
-        kCVImageBufferTransferFunction_ITU_R_709_2, kvImageNoFlags);
-    CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
-    if (e != kvImageNoError) return NO;
-
-    // 旋转（仍是 BGRA），旋转后宽高互换
-    vImage_Buffer rotbuf = a;
-    if (rot == 90 || rot == 270 || rot == 180) {
-        size_t rw = (rot == 180) ? sw : sh;
-        size_t rh = (rot == 180) ? sh : sw;
-        size_t need = rw * rh * 4;
-        if (need > sPackedBCap) {
-            uint8_t *nb = realloc(sPackedB, need);
-            if (!nb) return NO;
-            sPackedB = nb; sPackedBCap = need;
-        }
-        vImage_Buffer r = { .data = sPackedB, .height = rh, .width = rw, .rowBytes = rw * 4 };
-        vImageRotate90_ARGB8888(&a, &r, (uint8_t)(rot / 90), NULL, kvImageNoFlags);
-        rotbuf = r;
-    }
-
-    // 等比缩放到目标尺寸，居中，四周留黑
-    if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) return NO;
-
-    uint8_t *d0 = (uint8_t *)CVPixelBufferGetBaseAddress(dst);
-    size_t dr = CVPixelBufferGetBytesPerRow(dst);
-    if (d0) memset(d0, 0x80, dr * dh);      // yuvs 全 0x80 是灰色
-
-    double scx = (double)dw / (double)rotbuf.width;
-    double scy = (double)dh / (double)rotbuf.height;
-    double sc = (scx < scy) ? scx : scy;
-    size_t ow = (size_t)(rotbuf.width * sc), oh = (size_t)(rotbuf.height * sc);
-    if (ow > dw) ow = dw;
-    if (oh > dh) oh = dh;
-
-    if (ow >= 2 && oh >= 2) {
-        size_t maxW = CVPixelBufferGetWidth(dst), maxH = CVPixelBufferGetHeight(dst);
-        size_t ox = (maxW - ow) / 2, oy = (maxH - oh) / 2;
-        if (ox + ow > maxW) ow = maxW - ox;
-        if (oy + oh > maxH) oh = maxH - oy;
-        if (ow > 1 && oh > 1 && (ow % 2) == 0) {
-            vImage_Buffer ob = { .data = d0 + oy * dr + ox * 4, .height = oh, .width = ow, .rowBytes = dr };
-            vImageConvert_ARGB8888To422YpCbCr8_yuvs(
-                &rotbuf, &ob, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-                kCVImageBufferTransferFunction_ITU_R_709_2,
-                kCVImageBufferColorPrimaries_ITU_R_709_2, kvImageNoFlags);
-        }
-    }
-
-    CVPixelBufferUnlockBaseAddress(dst, 0);
-    return YES;
-}
 
 #pragma mark - 渲染约束
 
@@ -505,12 +410,9 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             S3CopyPlanesIfCompatible(streamPB, pb);
             sBlitCopy++;
         } else if (!CVPixelBufferIsPlanar(pb)) {
-            // 目标是打包格式（后摄的 yuvs），平面通路处理不了
-            if (S3BlitToPacked(streamPB, pb, (int)[S3Config shared].rotationDeg)) {
-                sBlitScale++;
-            } else {
-                sBlitSkip++;
-            }
+            // 后摄采集是打包格式 yuvs，平面通路处理不了。
+            // 手写转换留到下一版，这里先如实计数，不再假装成功。
+            sBlitSkip++;
         } else {
             // 尺寸不符：用 vImage 在 CPU 上等比缩放，不碰 GPU。
             if (S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg)) {
