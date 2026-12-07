@@ -1,0 +1,11 @@
+Package: com.lead.vcamljx
+Name: VcamLJX-S3
+Version: 2.1.0
+Architecture: iphoneos-arm64
+Description: Ljx-VCam base with layer-tree screen sampling. Same pipeline as upstream (H.264 / SHM / floating overlay); the screen face-light source no longer screenshots the display every frame, so the tri-color response keeps up instead of stuttering.
+Maintainer: Ljx
+Author: Ljx
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
+Conflicts: com.lead.s3cam, com.tinysweet.vcamios
+Replaces: com.tinysweet.vcamios

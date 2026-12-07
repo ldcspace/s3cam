@@ -1,0 +1,96 @@
+name: Build VcamLJX DEB packages
+
+on:
+  push:
+    branches: ["ljx-base"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build rootless and RootHide packages
+    runs-on: macos-latest
+    env:
+      THEOS: ${{ github.workspace }}/theos
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Resolve Theos and SDK revisions
+        id: revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          THEOS_REV="$(git ls-remote https://github.com/roothide/theos.git HEAD | awk 'NR == 1 {print $1}')"
+          SDKS_REV="$(git ls-remote https://github.com/theos/sdks.git HEAD | awk 'NR == 1 {print $1}')"
+          echo "THEOS_REV=$THEOS_REV" >> "$GITHUB_ENV"
+          echo "SDKS_REV=$SDKS_REV" >> "$GITHUB_ENV"
+          echo "theos_rev=$THEOS_REV" >> "$GITHUB_OUTPUT"
+          echo "sdks_rev=$SDKS_REV" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Theos and iOS SDKs
+        id: theos-cache
+        uses: actions/cache@v4
+        with:
+          path: theos
+          key: ${{ runner.os }}-theos-${{ steps.revisions.outputs.theos_rev }}-sdks-${{ steps.revisions.outputs.sdks_rev }}
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install dpkg ldid make
+
+      - name: Install Theos and iOS SDKs
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --recursive https://github.com/roothide/theos.git "$THEOS"
+          git -C "$THEOS" checkout "$THEOS_REV"
+          git -C "$THEOS" submodule update --init --recursive
+          rm -rf "$THEOS/sdks"
+          git clone https://github.com/theos/sdks.git "$THEOS/sdks"
+          git -C "$THEOS/sdks" checkout "$SDKS_REV"
+
+      - name: Set up GNU Make
+        run: echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Show package identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -m1 '^Package:' control || true
+          grep -m1 '^Version:' control || true
+
+      - name: Build RootHide DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          make clean
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide -j"$(sysctl -n hw.ncpu)"
+          mkdir -p dist
+          set -- packages/*.deb
+          test -f "$1"
+          cp "$1" dist/vcamljx-roothide.deb
+
+      - name: Verify package
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in dist/*.deb; do
+            echo "== $f =="
+            dpkg-deb -e "$f" /tmp/ctrl && grep -m1 '^Version:' /tmp/ctrl/control
+            dpkg-deb -c "$f" | head -20
+            rm -rf /tmp/ctrl
+          done
+
+      - name: Upload DEB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcamljx-deb
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14

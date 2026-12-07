@@ -1,0 +1,5 @@
+.theos/
+packages/
+.tools/
+.DS_Store
+*.py
