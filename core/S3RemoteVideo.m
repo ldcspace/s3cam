@@ -46,6 +46,7 @@ static uint64_t  sApplied = 0;
 static uint64_t  sBlitCopy = 0;
 static uint64_t  sBlitGPU = 0;
 static uint64_t  sBlitFail = 0;
+static uint64_t  sBlitSkip = 0;
 
 static NSUInteger sSeqFrames = 0;
 static NSString  *sSeqDir = nil;
@@ -181,93 +182,12 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 }
 
 
-#pragma mark - 后台渲染（不让采集回调碰 GPU）
+#pragma mark - 渲染约束
 
-// 采集回调跑在相机的关键路径上。在这里做 CoreImage 缩放会和相机抢 GPU，
-// 任务一慢就触发 camera watchdog，管线重置，注入画面从此回不来。
-// 所以：CI 缩放在后台队列做，采集回调只做一次 memcpy。
-static CVPixelBufferRef  sRenderTarget = NULL;   // 目标尺寸的成品帧
-static pthread_mutex_t   sRenderLock = PTHREAD_MUTEX_INITIALIZER;
-static size_t            sTargetW = 0, sTargetH = 0;
-static dispatch_queue_t  sRenderQueue = NULL;
-static BOOL              sRenderBusy = NO;
-static void S3EnsureRenderQueue(void) { static dispatch_once_t o; dispatch_once(&o, ^{ sRenderQueue = dispatch_queue_create("com.lead.s3cam.render", DISPATCH_QUEUE_SERIAL); }); }
-static CIContext        *sBgCtx = nil;
-
-static CIContext *S3BgContext(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        sBgCtx = [CIContext contextWithOptions:@{
-            kCIContextUseSoftwareRenderer: @NO
-        }];
-    });
-    return sBgCtx;
-}
-
-static CVPixelBufferRef S3MakeTarget(size_t w, size_t h, OSType fmt) {
-    NSDictionary *attrs = @{
-        (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
-        (id)kCVPixelBufferWidthKey:  @(w),
-        (id)kCVPixelBufferHeightKey: @(h),
-        (id)kCVPixelBufferPixelFormatTypeKey: @(fmt)
-    };
-    CVPixelBufferRef buf = NULL;
-    if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, fmt,
-                            (__bridge CFDictionaryRef)attrs, &buf) != kCVReturnSuccess) {
-        return NULL;
-    }
-    return buf;
-}
-
-/// 后台把 src 等比填充渲染到目标尺寸。结果存进 sRenderTarget。
-static void S3RenderInBackground(CVPixelBufferRef src) {
-    if (!src) return;
-    CVPixelBufferRef srcCopy = CVPixelBufferRetain(src);
-
-    dispatch_async(sRenderQueue, ^{
-        size_t w = 0, h = 0;
-        pthread_mutex_lock(&sRenderLock);
-        w = sTargetW; h = sTargetH;
-        pthread_mutex_unlock(&sRenderLock);
-        if (w < 2 || h < 2) { CVPixelBufferRelease(srcCopy); return; }
-
-        OSType fmt = CVPixelBufferGetPixelFormatType(srcCopy);
-        CVPixelBufferRef out = S3MakeTarget(w, h, fmt);
-        if (!out) { CVPixelBufferRelease(srcCopy); return; }
-
-        CIImage *img = [CIImage imageWithCVPixelBuffer:srcCopy];
-        if (img) {
-            CGRect full = CGRectMake(0, 0, w, h);
-            CGSize sz = img.extent.size;
-            if (sz.width > 0 && sz.height > 0) {
-                CGFloat scale = MAX(w / sz.width, h / sz.height);
-                CGAffineTransform t = CGAffineTransformIdentity;
-                t = CGAffineTransformTranslate(t, w * 0.5, h * 0.5);
-                t = CGAffineTransformScale(t, scale, scale);
-                t = CGAffineTransformTranslate(t, -sz.width * 0.5, -sz.height * 0.5);
-                img = [[img imageByApplyingTransform:t] imageByCroppingToRect:full];
-                @try {
-                    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-                    [S3BgContext() render:img toCVPixelBuffer:out bounds:full colorSpace:cs];
-                    CGColorSpaceRelease(cs);
-                } @catch (NSException *e) {
-                    pthread_mutex_lock(&sRenderLock);
-                    sBlitFail++;
-                    pthread_mutex_unlock(&sRenderLock);
-                }
-            }
-        }
-
-        pthread_mutex_lock(&sRenderLock);
-        if (sRenderTarget) CVPixelBufferRelease(sRenderTarget);
-        sRenderTarget = out;               // 转移所有权
-        sBlitGPU++;
-        sRenderBusy = NO;
-        pthread_mutex_unlock(&sRenderLock);
-
-        CVPixelBufferRelease(srcCopy);
-    });
-}
+// 采集回调跑在相机的关键路径上，这里只允许按平面 memcpy。
+// 任何缩放（CoreImage 也好、别的也好）都不能出现在这条路径上：
+// 在 mediaserverd 里用 CI 处理 420f 双平面，会把相机进程直接搞崩。
+// 所以尺寸不符时不注入，只报出需要什么尺寸。
 
 #pragma mark - 主入口
 
@@ -286,45 +206,34 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     static BOOL sStreamStarted = NO;
     if (!sStreamStarted) {
         sStreamStarted = YES;
-        S3EnsureRenderQueue();
         [[S3StreamReceiver shared] start];
     }
 
-    // 监听状态必须无条件暴露，否则面板上只看到「未启用」，
-    // 分不清是没监听、没连上、还是连上了没帧。
-    static uint64_t sStreamGate = 0;
-    if ((++sStreamGate % 60) == 1) {
-        S3StreamReceiver *r0 = [S3StreamReceiver shared];
-        VCamSetRuntimeStatus(@"remoteVideo",
-            [NSString stringWithFormat:@"frames=%lu conns=%lu %@",
-             (unsigned long)r0.frames, (unsigned long)r0.connections, r0.diagnostic]);
-    }
     CVPixelBufferRef streamPB = [[S3StreamReceiver shared] copyLatestFrame];
     if (streamPB) {
-        // 记下目标尺寸，后台渲染按这个规格出图
-        pthread_mutex_lock(&sRenderLock);
-        sTargetW = tw; sTargetH = th;
+        // 尺寸与像素格式都必须完全一致才允许直拷
         BOOL compatible = (CVPixelBufferGetWidth(streamPB) == tw &&
                            CVPixelBufferGetHeight(streamPB) == th &&
                            CVPixelBufferGetPixelFormatType(streamPB) ==
                            CVPixelBufferGetPixelFormatType(pb));
-        if (!compatible && !sRenderBusy) sRenderBusy = YES;
-        pthread_mutex_unlock(&sRenderLock);
 
         if (compatible) {
-            // PC 端已缩放到采集尺寸：CPU 直拷，零 GPU
+            // PC 端已缩放到采集尺寸：CPU 直拷，零 GPU，也不碰 CoreImage
             S3CopyPlanesIfCompatible(streamPB, pb);
             sBlitCopy++;
         } else {
-            // 采集回调只做 memcpy，CI 缩放交给后台
-            S3RenderInBackground(streamPB);
-            pthread_mutex_lock(&sRenderLock);
-            CVPixelBufferRef ready = sRenderTarget ? CVPixelBufferRetain(sRenderTarget) : NULL;
-            pthread_mutex_unlock(&sRenderLock);
-            if (ready) {
-                S3CopyPlanesIfCompatible(ready, pb);
-                CVPixelBufferRelease(ready);
+            // 尺寸不符就跳过这一帧，绝不在这里缩放。
+            // CoreImage 处理 420f 双平面、又跑在 mediaserverd 的采集回调上，
+            // 是让相机进程直接崩溃的那一步。宁可不注入，也不能崩。
+            sBlitSkip++;
+            if ((sBlitSkip % 30) == 1) {
+                VCamSetRuntimeStatus(@"renderStat",
+                    [NSString stringWithFormat:@"尺寸不符 需要 %zux%zu 收到 %zux%zu",
+                     tw, th,
+                     CVPixelBufferGetWidth(streamPB), CVPixelBufferGetHeight(streamPB)]);
             }
+            CVPixelBufferRelease(streamPB);
+            return NO;
         }
         CVPixelBufferRelease(streamPB);
         sApplied++;
