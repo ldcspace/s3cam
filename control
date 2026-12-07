@@ -1,1 +1,11 @@
-﻿Package: com.lead.s3camName: S3CamVersion: 1.6.5Architecture: iphoneos-arm64Description: Virtual camera with tri-color liveness response. Replaces the camera feed with a photo or video (vcam baseline), then relights the injected frame according to the screen's RGB challenge sequence in real time.Maintainer: leadAuthor: leadSection: TweaksDepends: firmware (>= 15.0), mobilesubstrate | ellekitConflicts: com.tinysweet.vcamiosReplaces: com.tinysweet.vcamios
+Package: com.lead.s3cam
+Name: S3Cam
+Version: 1.6.5
+Architecture: iphoneos-arm64
+Description: Virtual camera with tri-color liveness response. Replaces the camera feed with a photo or video (vcam baseline), then relights the injected frame according to the screen's RGB challenge sequence in real time.
+Maintainer: lead
+Author: lead
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate | ellekit
+Conflicts: com.tinysweet.vcamios
+Replaces: com.tinysweet.vcamios
