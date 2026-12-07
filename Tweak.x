@@ -1,11 +1,12 @@
 #import "image_utils.h"
 
 // 每次构建换一个值，用来判断 mediaserverd 里的 dylib 到底有没有换新
-#define S3CAM_BUILD_STAMP @"1.6.2"
+#define S3CAM_BUILD_STAMP @"1.6.3"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
 #import "core/S3RemoteVideo.h"
+#import "core/S3StreamReceiver.h"
 #import "vcam_shared.h"
 #import <objc/runtime.h>
 #include <unistd.h>
@@ -126,6 +127,16 @@ static void VCamTryInstallCaptureHook(void) {
         NSLog(@"[S3Cam] daemon loaded build=%@ pid=%d", S3CAM_BUILD_STAMP, getpid());
         VCamResetRuntimeStatus();
         VCamStartReplacementMedia();
+
+        // 监听必须在进程加载时就起来，不能等第一帧采集回调。
+        // 之前放在 emitSampleBuffer 里，相机不打开就永远不监听，
+        // PC 那边连不上，面板上只显示「未启动」，看不出为什么。
+        [[S3StreamReceiver shared] start];
+        NSString *streamAddr = [S3StreamReceiver localAddress];
+        VCamSetRuntimeStatus(@"remoteVideo",
+            [NSString stringWithFormat:@"listening %@:5000", streamAddr]);
+        NSLog(@"[S3Cam] stream listening on %@:5000", streamAddr);
+
         NSString *processName = NSProcessInfo.processInfo.processName;
         NSLog(@"[VCam] camera daemon tweak loaded in %@; CMCapture hook installation starting", processName);
         VCamTryInstallCaptureHook();

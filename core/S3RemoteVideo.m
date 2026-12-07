@@ -141,6 +141,7 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
 
     // ── 0. TCP:5000 的 H.264 流：本地视频和 OBS 共用这条管子。
     //     解码走 VTDecompressionSession（进程内本地调用），不是 AVAssetReader。
+    // 幂等：ctor 已经起过的话直接返回
     static BOOL sStreamStarted = NO;
     if (!sStreamStarted) {
         sStreamStarted = YES;
