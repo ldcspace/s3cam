@@ -712,6 +712,7 @@ static UILabel *VCamMakeLabel(NSString *text, UIFont *font, UIColor *color) {
         [NSString stringWithFormat:@"本轮解码送帧数：%@", runtime[@"videoFramesDelivered"] ?: @"—"],
         [NSString stringWithFormat:@"视频流：%@", runtime[@"streamStat"] ?: @"未启动"],
         [NSString stringWithFormat:@"渲染：%@", runtime[@"remoteVideo"] ?: @"未渲染"],
+        [NSString stringWithFormat:@"注入计数：%@", runtime[@"renderStat"] ?: @"未调用"],
         @"相机覆盖范围：前置和后置相机的实时预览"
     ]];
     if (hookDetail.length) [lines addObject:[@"钩子详情：" stringByAppendingString:hookDetail]];

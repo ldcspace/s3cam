@@ -111,6 +111,7 @@ static BOOL S3CopyPlanesIfCompatible(CVPixelBufferRef src, CVPixelBufferRef dst)
     if (CVPixelBufferGetWidth(src)  != CVPixelBufferGetWidth(dst))  return NO;
     if (CVPixelBufferGetHeight(src) != CVPixelBufferGetHeight(dst)) return NO;
 
+    if (CVPixelBufferIsPlanar(src) != CVPixelBufferIsPlanar(dst)) return NO;
     if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
     if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) {
         CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
@@ -121,11 +122,15 @@ static BOOL S3CopyPlanesIfCompatible(CVPixelBufferRef src, CVPixelBufferRef dst)
         uint8_t *sp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(src, plane);
         uint8_t *dp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, plane);
         size_t sh = CVPixelBufferGetHeightOfPlane(src, plane);
+        size_t dh = CVPixelBufferGetHeightOfPlane(dst, plane);
         size_t sr = CVPixelBufferGetBytesPerRowOfPlane(src, plane);
         size_t dr = CVPixelBufferGetBytesPerRowOfPlane(dst, plane);
         if (!sp || !dp) continue;
         size_t n = MIN(sr, dr);
-        for (size_t y = 0; y < sh; y++) {
+        // 按目标 plane 高度收口：只检查总高度不够，plane 高度可能更小，
+        // 按源高度写就会越过目标 buffer 末尾 —— 在相机进程里是直接崩。
+        size_t rows = MIN(sh, dh);
+        for (size_t y = 0; y < rows; y++) {
             memcpy(dp + y * dr, sp + y * sr, n);
         }
     }
@@ -323,6 +328,12 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         }
         CVPixelBufferRelease(streamPB);
         sApplied++;
+        if ((sApplied % 30) == 1) {
+            VCamSetRuntimeStatus(@"renderStat",
+                [NSString stringWithFormat:@"applied=%llu copy=%llu gpu=%llu bf=%llu",
+                 (unsigned long long)sApplied, (unsigned long long)sBlitCopy,
+                 (unsigned long long)sBlitGPU, (unsigned long long)sBlitFail]);
+        }
         if ((sApplied % 90) == 1) {
             S3StreamReceiver *r = [S3StreamReceiver shared];
             VCamSetRuntimeStatus(@"remoteVideo",
