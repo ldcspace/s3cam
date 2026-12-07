@@ -4,6 +4,7 @@
 
 #import "S3TriColor.h"
 #import "S3Config.h"
+#import "vcam_shared.h"
 #import "S3Capability.h"
 #import "S3LightFeed.h"
 #import "S3Metadata.h"
@@ -202,6 +203,18 @@ void S3ApplyTriColorToBuffer(CVPixelBufferRef pb, CMSampleBufferRef sb) {
     }
 
     CVPixelBufferRelease(scratch);
+
+    {
+        // 不管 verbose 开没开都把取色结果写进 status —— 测三色的时候
+        // 面板必须能看见「屏幕此刻在打什么光」和「feed 有没有在更新」。
+        static NSUInteger stFrames = 0;
+        if (++stFrames % 15 == 0) {
+            S3LightSample stLs = [feed current];
+            VCamSetRuntimeStatus(@"triLight",
+                [NSString stringWithFormat:@"R=%.2f G=%.2f B=%.2f conf=%.2f feed=%ld",
+                 stLs.r, stLs.g, stLs.b, stLs.confidence, (long)[feed status]]);
+        }
+    }
 
     if (cfg.verboseLog) {
         static NSUInteger frames = 0;

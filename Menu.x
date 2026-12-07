@@ -140,6 +140,72 @@ static void VCamTryInstallVolumeHoldHooks(void) {
 // 所以这个进程不再解码任何东西，只盯着序列目录里有没有帧。
 static NSString *sFeedPath = nil;
 
+#pragma mark - 三色自检激励源
+
+// 三色应答需要一个「屏幕在闪」的源头。真实刷脸 App 会全屏刷色，但那样就看不见
+// 相机预览了，没法验证注入画面有没有跟着变。这里铺一层半透明全屏色块：
+// 既能被 S3ScreenProbe 采到（面积够大、颜色纯净），又能透过它看到相机画面。
+static UIWindow *sTriTestWindow = nil;
+static UIView   *sTriTestView = nil;
+static NSTimer  *sTriTestTimer = nil;
+static NSInteger sTriTestStep = 0;
+
+static void S3TriTestStop(void) {
+    [sTriTestTimer invalidate];
+    sTriTestTimer = nil;
+    sTriTestView.hidden = YES;
+    sTriTestWindow.hidden = YES;
+    sTriTestWindow = nil;
+    sTriTestView = nil;
+    sTriTestStep = 0;
+}
+
+static void S3TriTestApply(void) {
+    // 白 → 红 → 绿 → 蓝，和常见挑战序列一致
+    static const CGFloat colors[4][3] = {
+        {1.0, 1.0, 1.0},
+        {1.0, 0.05, 0.05},
+        {0.05, 1.0, 0.05},
+        {0.05, 0.05, 1.0},
+    };
+    NSInteger i = sTriTestStep % 4;
+    sTriTestView.backgroundColor = [UIColor colorWithRed:colors[i][0]
+                                                   green:colors[i][1]
+                                                    blue:colors[i][2]
+                                                   alpha:1.0];
+    sTriTestStep++;
+}
+
+static void S3TriTestStart(void) {
+    if (sTriTestWindow) { S3TriTestStop(); return; }
+
+    UIWindowScene *scene = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)sc; break; }
+    }
+    sTriTestWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                           : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    // 盖在所有 App 之上，但不抢焦点、不吃触摸
+    sTriTestWindow.windowLevel = UIWindowLevelStatusBar + 100;
+    sTriTestWindow.userInteractionEnabled = NO;
+    sTriTestWindow.backgroundColor = [UIColor clearColor];
+    sTriTestWindow.rootViewController = [UIViewController new];
+
+    sTriTestView = [[UIView alloc] initWithFrame:sTriTestWindow.bounds];
+    sTriTestView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    sTriTestView.userInteractionEnabled = NO;
+    // 0.35 alpha：足够让采样器读到颜色，又不至于把相机画面盖死
+    sTriTestView.alpha = 0.35;
+    [sTriTestWindow addSubview:sTriTestView];
+    sTriTestWindow.hidden = NO;
+
+    S3TriTestApply();
+    sTriTestTimer = [NSTimer scheduledTimerWithTimeInterval:1.2
+                                                    repeats:YES
+                                                      block:^(NSTimer *t) { S3TriTestApply(); }];
+    NSLog(@"[S3Cam] tri-color self test started");
+}
+
 static void VCamSyncVideoFeed(void) {
     NSString *path = VCamCopySetting(VCamMediaPathKey);
     if (![path isEqualToString:sFeedPath]) sFeedPath = [path copy];
@@ -174,6 +240,15 @@ static void VCamSyncVideoFeed(void) {
             VCamSyncVideoFeed();
             [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
                 VCamSyncVideoFeed();
+            }];
+
+            // 三色诊断：把屏幕当前采样到的颜色写出去。
+            // 之前三色模块一个 status 都没写，测的时候只能靠猜。
+            [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
+                S3LightSample s = [[S3ScreenProbe shared] currentSample];
+                VCamSetRuntimeStatus(@"screenLight",
+                    [NSString stringWithFormat:@"R=%.2f G=%.2f B=%.2f conf=%.2f torch=%.2f",
+                     s.r, s.g, s.b, s.confidence, [S3ScreenProbe shared].torchLevel]);
             }];
         });
     }
