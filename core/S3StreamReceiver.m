@@ -320,7 +320,9 @@ static void *S3StreamThread(void *ctx) {
              (unsigned long)_decoder.decodeErrors,
              (unsigned long)_frames];
 
-    VCamSetRuntimeStatus(@"remoteVideo", [NSString stringWithFormat:@"conns=%lu %@",
+    // 写到独立 key。之前写 remoteVideo，把 S3RemoteVideo 发布的
+    // applied/copy/gpu 全盖掉了，面板上永远看不到渲染走的是哪条路。
+    VCamSetRuntimeStatus(@"streamStat", [NSString stringWithFormat:@"conns=%lu %@",
         (unsigned long)_conns, _diag]);
 }
 
@@ -351,7 +353,7 @@ static void *S3StreamThread(void *ctx) {
         _diag = [NSString stringWithFormat:@"bind %d failed errno=%d (%s)",
                  S3_TS_PORT, e, strerror(e)];
         NSLog(@"[S3Cam] stream: %@", _diag);
-        VCamSetRuntimeStatus(@"remoteVideo", _diag);
+        VCamSetRuntimeStatus(@"streamStat", _diag);
         close(_listenFD);
         _listenFD = -1;
         return;
