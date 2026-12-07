@@ -3503,10 +3503,37 @@ static BOOL VCamSampleLiveScreenColor(CGFloat nx, CGFloat ny, float *rgbaOut) {
     VCamSetSetting(VCamOffsetYKey, @(MAX(-1.0, MIN(1.0, value + delta))));
     VCamSaveCurrentTransformForActiveVideoSlot();
 }
-- (void)moveLeft { [self adjustOffsetX:-VCamDefaultMoveStep]; }
-- (void)moveRight { [self adjustOffsetX:VCamDefaultMoveStep]; }
-- (void)moveUp { [self adjustOffsetY:-VCamDefaultMoveStep]; }
-- (void)moveDown { [self adjustOffsetY:VCamDefaultMoveStep]; }
+// 方向键必须跟着画面旋转走。
+// 渲染时 offset 是加在「内容自己的坐标系」上的，而 rotation 会把这个坐标系
+// 整体转 90/180/270 度。之前四个方向写死改 X/Y，转 90 度之后 buffer 的 Y 轴
+// 在屏幕上指向左右，按「上」就看到画面往左右跑 —— 用户说的「上下变左右」。
+// 这里按当前旋转把屏幕方向换算成内容方向。
+- (void)moveScreenX:(CGFloat)dx screenY:(CGFloat)dy {
+    NSInteger rot = (( [VCamCopySetting(VCamRotationKey) integerValue] % 360) + 360) % 360;
+    CGFloat contentDX = dx, contentDY = dy;
+    switch (rot) {
+        case 90:                       // 内容转了 90：屏幕 X → 内容 Y，屏幕 Y → 内容 -X
+            contentDX = dy;
+            contentDY = -dx;
+            break;
+        case 180:
+            contentDX = -dx;
+            contentDY = -dy;
+            break;
+        case 270:                      // 270：屏幕 X → 内容 -Y，屏幕 Y → 内容 X
+            contentDX = -dy;
+            contentDY = dx;
+            break;
+        default:
+            break;
+    }
+    if (contentDX != 0.0) [self adjustOffsetX:contentDX];
+    if (contentDY != 0.0) [self adjustOffsetY:contentDY];
+}
+- (void)moveLeft  { [self moveScreenX:-VCamDefaultMoveStep screenY:0.0]; }
+- (void)moveRight { [self moveScreenX: VCamDefaultMoveStep screenY:0.0]; }
+- (void)moveUp    { [self moveScreenX:0.0 screenY:-VCamDefaultMoveStep]; }
+- (void)moveDown  { [self moveScreenX:0.0 screenY: VCamDefaultMoveStep]; }
 - (void)resetPosition {
     VCamSetSetting(VCamOffsetXKey, @0.0);
     VCamSetSetting(VCamOffsetYKey, @0.0);

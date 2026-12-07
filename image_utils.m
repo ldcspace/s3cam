@@ -290,6 +290,22 @@ static BOOL VCamGeometryIsHighRes(const VCamGeometry *geometry) {
     return ((uint64_t)geometry->width * (uint64_t)geometry->height) > (uint64_t)VCAM_HIGHRES_PIXEL_THRESHOLD;
 }
 
+
+// 补光要不要做，取决于「这个几何会不会被送去远端」，不是「它是不是预览」。
+// 原判据是 geometryIndex == newestIndex，而 VCamNewestGeometryIndexLocked 刻意
+// 偏向低分辨率预览缓冲区（避免 12-13 MP 拍照缓冲拖慢预览）。后果：录像走另一条
+// 几何，永远拿不到补光 —— 而远端拿到的恰恰是录像帧，三色等于失效。
+// 现在只要不是超大缓冲区就补光；上限保留，因为全尺寸照片缓冲跑 CI kernel
+// 一帧要几十毫秒，那是真会把相机拖垮。
+#define VCAM_FACELIGHT_MAX_PIXELS (2600u * 2000u)
+
+static BOOL VCamGeometryWantsFaceLight(const VCamGeometry *geometry) {
+    if (!geometry || !geometry->active) return NO;
+    if (geometry->width == 0 || geometry->height == 0) return NO;
+    uint64_t pixels = (uint64_t)geometry->width * (uint64_t)geometry->height;
+    return pixels <= (uint64_t)VCAM_FACELIGHT_MAX_PIXELS;
+}
+
 static NSInteger VCamNewestGeometryIndexLocked(void) {
     CFTimeInterval now = CACurrentMediaTime();
     CFTimeInterval newestPreviewSeen = -1.0;
@@ -1025,7 +1041,7 @@ static void VCamRenderPreparedFrame(void) {
                                                             offsetYValue,
                                                             zoomValue,
                                                             rotationValue,
-                                                            (geometryIndex == newestIndex),
+                                                            (VCamGeometryWantsFaceLight(&sGeometries[geometryIndex])),
                                                             targetRect);
             if (composited && renderContext && destination) {
                 [renderContext render:composited
