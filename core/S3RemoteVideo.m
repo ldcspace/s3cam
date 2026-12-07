@@ -42,6 +42,9 @@ static NSString *sMjpegPath = nil;
 static BOOL      sMjpegScanned = NO;
 static double    sT0 = 0;
 static uint64_t  sApplied = 0;
+static uint64_t  sBlitCopy = 0;
+static uint64_t  sBlitGPU = 0;
+static uint64_t  sBlitFail = 0;
 
 static NSUInteger sSeqFrames = 0;
 static NSString  *sSeqDir = nil;
@@ -96,6 +99,41 @@ static NSUInteger S3CountSeqFrames(void) {
 }
 
 
+
+/// 尺寸/格式完全一致时按平面直接拷 —— 不碰 GPU。
+/// 采集回调里做 CoreImage 缩放会和相机抢 GPU，任务超时后 watchdog 介入，
+/// 表现就是「画面卡一阵然后回到真实摄像头」。
+static BOOL S3CopyPlanesIfCompatible(CVPixelBufferRef src, CVPixelBufferRef dst) {
+    if (!src || !dst) return NO;
+    if (CVPixelBufferGetPixelFormatType(src) != CVPixelBufferGetPixelFormatType(dst)) return NO;
+    if (CVPixelBufferGetPlaneCount(src) < 2 || CVPixelBufferGetPlaneCount(dst) < 2) return NO;
+    if (CVPixelBufferGetWidth(src)  != CVPixelBufferGetWidth(dst))  return NO;
+    if (CVPixelBufferGetHeight(src) != CVPixelBufferGetHeight(dst)) return NO;
+
+    if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
+    if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) {
+        CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+        return NO;
+    }
+
+    for (int plane = 0; plane < 2; plane++) {
+        uint8_t *sp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(src, plane);
+        uint8_t *dp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, plane);
+        size_t sh = CVPixelBufferGetHeightOfPlane(src, plane);
+        size_t sr = CVPixelBufferGetBytesPerRowOfPlane(src, plane);
+        size_t dr = CVPixelBufferGetBytesPerRowOfPlane(dst, plane);
+        if (!sp || !dp) continue;
+        size_t n = MIN(sr, dr);
+        for (size_t y = 0; y < sh; y++) {
+            memcpy(dp + y * dr, sp + y * sr, n);
+        }
+    }
+
+    CVPixelBufferUnlockBaseAddress(dst, 0);
+    CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+    return YES;
+}
+
 /// 把源 CVPixelBuffer 等比填充进目标采集 buffer。
 /// 用同一条 CI 管线，输出格式跟随目标 buffer（通常是 420f）。
 static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
@@ -103,6 +141,12 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
     size_t tw = CVPixelBufferGetWidth(dst);
     size_t th = CVPixelBufferGetHeight(dst);
     if (tw < 2 || th < 2) return NO;
+
+    // 快路径：PC 端已经缩放到采集尺寸，直接按平面拷，零 GPU 开销
+    if (S3CopyPlanesIfCompatible(src, dst)) {
+        sBlitCopy++;
+        return YES;
+    }
 
     CIImage *img = [CIImage imageWithCVPixelBuffer:src];
     if (!img) return NO;
@@ -121,9 +165,11 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
         [S3VideoContext() render:img toCVPixelBuffer:dst bounds:full colorSpace:cs];
         CGColorSpaceRelease(cs);
+        sBlitGPU++;
         return YES;
     } @catch (NSException *e) {
-        NSLog(@"[S3Cam] blit threw: %@", e.reason);
+        sBlitFail++;
+        if (sBlitFail <= 5) NSLog(@"[S3Cam] blit threw: %@", e.reason);
         return NO;
     }
 }
