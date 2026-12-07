@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.6.6"
+#define S3CAM_BUILD_STAMP @"1.6.7"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -55,10 +55,9 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
         drawReplacementOntoBuffer(imageBuffer);
-        // vcam 鐨勮棰戣В鐮佸湪鏈繘绋嬮噷浼?-11800锛圴ideoToolbox 鐨?XPC 鎵撳洖鑷繁锛夛紝
-        // 甯ф敼鐢?SpringBoard 瑙ｇ爜鍚庣粡鍏变韩鍐呭瓨閫佹潵銆傜収鐗囨ā寮忚繖閲岀洿鎺ヨ烦杩囥€?        S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        S3ApplyRemoteVideoIfNeeded(imageBuffer);
 #ifndef S3_TRICOLOR_OFF
-        // vcam 宸茬粡鎶婃浛鎹㈠抚鍐欒繘鍘讳簡锛岃繖閲屽湪瀹冧笂闈㈡寜灞忓箷鍏夊啀鐓т寒涓€娆°€?        S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
+        S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
 #endif
     }
 
@@ -125,11 +124,9 @@ static void VCamTryInstallCaptureHook(void) {
         VCamResetRuntimeStatus();
         VCamStartReplacementMedia();
 
-        // 鐩戝惉蹇呴』鍦ㄨ繘绋嬪姞杞芥椂灏辫捣鏉ワ紝涓嶈兘绛夌涓€甯ч噰闆嗗洖璋冦€?        // 涔嬪墠鏀惧湪 emitSampleBuffer 閲岋紝鐩告満涓嶆墦寮€灏辨案杩滀笉鐩戝惉锛?        // PC 閭ｈ竟杩炰笉涓婏紝闈㈡澘涓婂彧鏄剧ず銆屾湭鍚姩銆嶏紝鐪嬩笉鍑轰负浠€涔堛€?        [[S3StreamReceiver shared] start];
-        NSString *streamAddr = [S3StreamReceiver localAddress];
-        VCamSetRuntimeStatus(@"remoteVideo",
-            [NSString stringWithFormat:@"listening %@:5000", streamAddr]);
-        NSLog(@"[S3Cam] stream listening on %@:5000", streamAddr);
+        [[S3StreamReceiver shared] start];
+        NSLog(@"[S3Cam] stream receiver start requested (address %@)",
+              [S3StreamReceiver localAddress]);
 
         NSString *processName = NSProcessInfo.processInfo.processName;
         NSLog(@"[VCam] camera daemon tweak loaded in %@; CMCapture hook installation starting", processName);

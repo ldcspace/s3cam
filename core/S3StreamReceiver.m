@@ -347,8 +347,11 @@ static void *S3StreamThread(void *ctx) {
     sin.sin_port = htons(S3_TS_PORT);
     sin.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(_listenFD, (struct sockaddr *)&sin, sizeof(sin)) != 0) {
-        _diag = [NSString stringWithFormat:@"bind %d failed", S3_TS_PORT];
+        int e = errno;
+        _diag = [NSString stringWithFormat:@"bind %d failed errno=%d (%s)",
+                 S3_TS_PORT, e, strerror(e)];
         NSLog(@"[S3Cam] stream: %@", _diag);
+        VCamSetRuntimeStatus(@"remoteVideo", _diag);
         close(_listenFD);
         _listenFD = -1;
         return;
@@ -356,7 +359,12 @@ static void *S3StreamThread(void *ctx) {
     listen(_listenFD, 4);
 
     _running = YES;
-    _diag = [NSString stringWithFormat:@"listening %@:%d", [S3StreamReceiver localAddress], S3_TS_PORT];
+
+    // 在起线程之前就把状态写出去，顺序是确定的：
+    // 之前线程先在 _serveLoop 开头写一次，ctor 紧接着又用
+    // "listening ip:5000" 覆盖掉，之后 accept 阻塞就再没更新过，
+    // 面板上永远停在那一行，bind 是否成功完全看不出来。
+    [self _touchDiag];
     NSLog(@"[S3Cam] stream: %@", _diag);
 
     pthread_create(&_thread, NULL, S3StreamThread, (__bridge void *)self);
