@@ -183,10 +183,16 @@ void S3ApplyTriColorToBuffer(CVPixelBufferRef pb, CMSampleBufferRef sb) {
     @autoreleasepool {
         float beta = cfg.params.gain;
         if (!(beta > 0.001f)) beta = 0.40f;
+        // 相机自己会为了「画面里多了红/蓝光」调曝光和白平衡，那部分增益
+        // 已经被 ISP 吃掉了，这里补回来，否则打光的效果会被自动曝光抵消一截。
+        beta *= S3Clampf(expRatio, 0.5f, 2.0f);
+        float betaR = beta * S3Clampf(awbR, 0.5f, 2.0f);
+        float betaG = beta * S3Clampf(awbG, 0.5f, 2.0f);
+        float betaB = beta * S3Clampf(awbB, 0.5f, 2.0f);
 
-        float gR = 1.0f + light.r * beta;
-        float gG = 1.0f + light.g * beta;
-        float gB = 1.0f + light.b * beta;
+        float gR = 1.0f + light.r * betaR;
+        float gG = 1.0f + light.g * betaG;
+        float gB = 1.0f + light.b * betaB;
 
         // 亮度增益：按 BT.601 权重合成
         float gY = 0.299f * gR + 0.587f * gG + 0.114f * gB;
