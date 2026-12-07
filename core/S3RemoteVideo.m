@@ -20,6 +20,7 @@
 #import "S3StreamReceiver.h"
 #import "vcam_shared.h"
 #import <CoreImage/CoreImage.h>
+#import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <pthread.h>
@@ -47,6 +48,7 @@ static uint64_t  sBlitCopy = 0;
 static uint64_t  sBlitGPU = 0;
 static uint64_t  sBlitFail = 0;
 static uint64_t  sBlitSkip = 0;
+static uint64_t  sBlitScale = 0;
 
 static NSUInteger sSeqFrames = 0;
 static NSString  *sSeqDir = nil;
@@ -182,6 +184,82 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 }
 
 
+
+/// 等比缩放 + 居中，纯 CPU（vImage），不碰 GPU。
+/// 采集回调里绝不能用 CoreImage 处理 420f：那会把 mediaserverd 直接搞崩。
+/// 目标尺寸是浮动的（预览 1334x750、全尺寸 1440x1080 都可能），
+/// 所以不能指望 PC 端对上尺寸，这里必须能缩。
+static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst) {
+    if (!src || !dst) return NO;
+    if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) return NO;
+    if (CVPixelBufferGetPlaneCount(src) < 2 || CVPixelBufferGetPlaneCount(dst) < 2) return NO;
+
+    size_t sw = CVPixelBufferGetWidth(src),  sh = CVPixelBufferGetHeight(src);
+    size_t dw = CVPixelBufferGetWidth(dst),  dh = CVPixelBufferGetHeight(dst);
+    if (sw < 2 || sh < 2 || dw < 2 || dh < 2) return NO;
+
+    if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
+    if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) {
+        CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+        return NO;
+    }
+
+    uint8_t *dy0 = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, 0);
+    size_t dr0 = CVPixelBufferGetBytesPerRowOfPlane(dst, 0);
+
+    // 先按目标把 Y 平面填黑，等比缩放只覆盖中间那块
+    if (dy0) memset(dy0, 0, dr0 * dh);
+    for (int p = 1; p < 2; p++) {
+        uint8_t *dp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, p);
+        size_t dr = CVPixelBufferGetBytesPerRowOfPlane(dst, p);
+        size_t dhh = CVPixelBufferGetHeightOfPlane(dst, p);
+        if (dp) memset(dp, 128, dr * dhh);      // UV 平面中性值
+    }
+
+    // 等比：取较小的缩放比，保证整幅都在画面内
+    double sx = (double)dw / (double)sw;
+    double sy = (double)dh / (double)sh;
+    double scale = (sx < sy) ? sx : sy;
+    size_t outW = (size_t)(sw * scale);
+    size_t outH = (size_t)(sh * scale);
+    if (outW > dw) outW = dw;
+    if (outH > dh) outH = dh;
+
+    if (outW >= 2 && outH >= 2) {
+
+    size_t offX = (dw - outW) / 2;
+    size_t offY = (dh - outH) / 2;
+
+    // 每个平面各缩一次。UV 平面的尺寸是 Y 的一半，比例照搬。
+    for (int p = 0; p < 2; p++) {
+        uint8_t *sp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(src, p);
+        uint8_t *dp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, p);
+        size_t sr = CVPixelBufferGetBytesPerRowOfPlane(src, p);
+        size_t dr = CVPixelBufferGetBytesPerRowOfPlane(dst, p);
+        size_t pw = CVPixelBufferGetWidthOfPlane(src, p);
+        size_t ph = CVPixelBufferGetHeightOfPlane(src, p);
+        if (!sp || !dp) continue;
+
+        size_t tpw = (p == 0) ? outW : (outW / 2);
+        size_t tph = (p == 0) ? outH : (outH / 2);
+        if (tpw < 1 || tph < 1) continue;
+        if (tpw > CVPixelBufferGetWidthOfPlane(dst, p)) tpw = CVPixelBufferGetWidthOfPlane(dst, p);
+        if (tph > CVPixelBufferGetHeightOfPlane(dst, p)) tph = CVPixelBufferGetHeightOfPlane(dst, p);
+
+        size_t ox = (p == 0) ? offX : (offX / 2);
+        size_t oy = (p == 0) ? offY : (offY / 2);
+
+        vImage_Buffer sb = { .data = sp, .height = ph, .width = pw, .rowBytes = sr };
+        vImage_Buffer db = { .data = dp + oy * dr + ox, .height = tph, .width = tpw, .rowBytes = dr };
+        vImageScale_Planar8(&sb, &db, NULL, kvImageNoFlags);
+    }
+    }
+
+    CVPixelBufferUnlockBaseAddress(dst, 0);
+    CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+    return YES;
+}
+
 #pragma mark - 渲染约束
 
 // 采集回调跑在相机的关键路径上，这里只允许按平面 memcpy。
@@ -222,26 +300,21 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             S3CopyPlanesIfCompatible(streamPB, pb);
             sBlitCopy++;
         } else {
-            // 尺寸不符就跳过这一帧，绝不在这里缩放。
-            // CoreImage 处理 420f 双平面、又跑在 mediaserverd 的采集回调上，
-            // 是让相机进程直接崩溃的那一步。宁可不注入，也不能崩。
-            sBlitSkip++;
-            if ((sBlitSkip % 30) == 1) {
-                VCamSetRuntimeStatus(@"renderStat",
-                    [NSString stringWithFormat:@"尺寸不符 需要 %zux%zu 收到 %zux%zu",
-                     tw, th,
-                     CVPixelBufferGetWidth(streamPB), CVPixelBufferGetHeight(streamPB)]);
+            // 尺寸不符：用 vImage 在 CPU 上等比缩放，不碰 GPU。
+            if (S3ScalePlanes(streamPB, pb)) {
+                sBlitScale++;
+            } else {
+                sBlitSkip++;
             }
-            CVPixelBufferRelease(streamPB);
-            return NO;
         }
         CVPixelBufferRelease(streamPB);
         sApplied++;
         if ((sApplied % 30) == 1) {
             VCamSetRuntimeStatus(@"renderStat",
-                [NSString stringWithFormat:@"applied=%llu copy=%llu gpu=%llu bf=%llu",
+                [NSString stringWithFormat:@"applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu",
                  (unsigned long long)sApplied, (unsigned long long)sBlitCopy,
-                 (unsigned long long)sBlitGPU, (unsigned long long)sBlitFail]);
+                 (unsigned long long)sBlitScale, (unsigned long long)sBlitSkip,
+                 (unsigned long long)sBlitFail]);
         }
         if ((sApplied % 90) == 1) {
             S3StreamReceiver *r = [S3StreamReceiver shared];

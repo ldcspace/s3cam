@@ -35,7 +35,7 @@ S3Cam_FILES = Tweak.x \
               core/S3StreamReceiver.m
 
 S3Cam_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
-S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia \
+S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia Accelerate \
                    CoreImage ImageIO QuartzCore VideoToolbox
 
 ifeq ($(TRICOLOR),1)
