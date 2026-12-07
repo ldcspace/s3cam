@@ -3,6 +3,7 @@
 //
 
 #import "S3Config.h"
+#import "vcam_shared.h"
 #import "S3Capability.h"
 #import <notify.h>
 
@@ -43,6 +44,11 @@ NSString *S3ConfigPathValue(void) {
     self.loopVideo  = d[@"Loop"]      ? [d[@"Loop"] boolValue]      : YES;
     self.mirror     = d[@"Mirror"]    ? [d[@"Mirror"] boolValue]    : NO;
     self.rotationDeg = d[@"Rotation"] ? [d[@"Rotation"] doubleValue] : 0.0;
+
+    // 菜单里的旋转/镜像写的是 vcam 的 prefs，不是这个配置文件。
+    // 之前只读自己的文件，所以菜单怎么调都读不到，旋转永远按 0 处理。
+    id vcamRot = VCamCopySetting(VCamRotationKey);
+    if (vcamRot) self.rotationDeg = [vcamRot doubleValue];
 
     self.triColor   = d[@"TriColor"]  ? [d[@"TriColor"] boolValue]  : YES;
 

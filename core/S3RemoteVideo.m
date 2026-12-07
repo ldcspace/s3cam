@@ -51,6 +51,7 @@ static uint64_t  sBlitFail = 0;
 static uint64_t  sBlitSkip = 0;
 static uint64_t  sBlitScale = 0;
 static uint8_t  *sRotBuf = NULL;
+static uint64_t  sFailWhy[8] = {0};   // 0非planar 1平面数 2尺寸 3锁源 4锁目标 5分配 6其他
 static size_t    sRotCap = 0;
 
 static NSUInteger sSeqFrames = 0;
@@ -194,8 +195,8 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 /// 所以不能指望 PC 端对上尺寸，这里必须能缩。
 static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
     if (!src || !dst) return NO;
-    if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) return NO;
-    if (CVPixelBufferGetPlaneCount(src) < 2 || CVPixelBufferGetPlaneCount(dst) < 2) return NO;
+    if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) { sFailWhy[0]++; return NO; }
+    if (CVPixelBufferGetPlaneCount(src) < 2 || CVPixelBufferGetPlaneCount(dst) < 2) { sFailWhy[1]++; return NO; }
 
     // vcam 菜单里的旋转设置一直没生效，就是因为这里从没读过它。
     // 竖屏素材塞进横屏采集画面时，不转就会是一块横向压缩的图。
@@ -208,11 +209,12 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
 
     size_t sw = CVPixelBufferGetWidth(src),  sh = CVPixelBufferGetHeight(src);
     size_t dw = CVPixelBufferGetWidth(dst),  dh = CVPixelBufferGetHeight(dst);
-    if (sw < 2 || sh < 2 || dw < 2 || dh < 2) return NO;
+    if (sw < 2 || sh < 2 || dw < 2 || dh < 2) { sFailWhy[2]++; return NO; }
 
-    if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
+    if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) { sFailWhy[3]++; return NO; }
     if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) {
         CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+        sFailWhy[4]++;
         return NO;
     }
 
@@ -273,7 +275,7 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
             size_t need = rw * rh;
             if (need > sRotCap) {
                 uint8_t *nb = realloc(sRotBuf, need);
-                if (!nb) continue;
+                if (!nb) { sFailWhy[5]++; continue; }
                 sRotBuf = nb;
                 sRotCap = need;
             }
@@ -359,10 +361,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         sApplied++;
         if ((sApplied % 30) == 1) {
             VCamSetRuntimeStatus(@"renderStat",
-                [NSString stringWithFormat:@"applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu",
+                [NSString stringWithFormat:
+                 @"applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu fail[planar=%llu planes=%llu size=%llu locksrc=%llu lockdst=%llu alloc=%llu]",
                  (unsigned long long)sApplied, (unsigned long long)sBlitCopy,
                  (unsigned long long)sBlitScale, (unsigned long long)sBlitSkip,
-                 (unsigned long long)sBlitFail]);
+                 (unsigned long long)sBlitFail,
+                 (unsigned long long)sFailWhy[0], (unsigned long long)sFailWhy[1],
+                 (unsigned long long)sFailWhy[2], (unsigned long long)sFailWhy[3],
+                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5]]);
         }
         if ((sApplied % 90) == 1) {
             S3StreamReceiver *r = [S3StreamReceiver shared];
