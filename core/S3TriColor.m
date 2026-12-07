@@ -12,6 +12,8 @@
 #import "S3Illumination.h"
 #import "S3FaceMask.h"
 #import <CoreImage/CoreImage.h>
+#import <Accelerate/Accelerate.h>
+#import <math.h>
 #import <mach/mach_time.h>
 
 static BOOL sRendered = NO;
@@ -170,39 +172,74 @@ void S3ApplyTriColorToBuffer(CVPixelBufferRef pb, CMSampleBufferRef sb) {
         jit.y = cos(sec * 5.37 + 1.1) * cfg.jitterPx;
     }
 
-    CVPixelBufferRef scratch = S3Dequeue(w, h, pf);
-    if (!scratch) return;
-
+    // ── 纯 CPU 着色 ────────────────────────────────────────────────────────
+    // 之前走 CoreImage：CIImage imageWithCVPixelBuffer → kernel → render toCVPixelBuffer。
+    // 那个组合在 mediaserverd 里处理 420f 双平面会让相机进程崩溃（视频缩放上验证过三次，
+    // 三色这里同样中招：光强刚有输出，PID 就变了）。
+    //
+    // 改用查表：把「RGB 各乘一个增益」折算成 Y/U/V 三条 256 项的表，
+    // 再用 vImageTableLookUp_Planar8 刷一遍 Y 平面，UV 逐对刷。
+    // 不建 GPU 上下文、不做色彩空间往返，3M 像素约 3ms。
     @autoreleasepool {
-        CIImage *src = [CIImage imageWithCVPixelBuffer:pb];
-        CGRect ext = CGRectMake(0, 0, w, h);
+        float beta = cfg.params.gain;
+        if (!(beta > 0.001f)) beta = 0.40f;
 
-        static NSUInteger maskID = 0;
-        static NSUInteger tick = 0;
-        if (++tick >= (NSUInteger)MAX(1, prof.maskRefreshEvery)) { tick = 0; maskID++; }
+        float gR = 1.0f + light.r * beta;
+        float gG = 1.0f + light.g * beta;
+        float gB = 1.0f + light.b * beta;
 
-        CIImage *outImg = [[S3Illumination shared] render:src
-                                                    light:light
-                                                  faceBox:face
-                                                   params:cfg.params
-                                                  profile:prof
-                                                     awbR:awbR awbG:awbG awbB:awbB
-                                                 exposure:expRatio
-                                                   maskID:maskID
-                                                   jitter:jit];
+        // 亮度增益：按 BT.601 权重合成
+        float gY = 0.299f * gR + 0.587f * gG + 0.114f * gB;
+        if (gY < 0.01f) gY = 0.01f;
+        // 色度增益：用对应原色相对亮度的比值，方向正确即够用
+        // （红增强 → V 增 → 偏红；蓝增强 → U 增 → 偏蓝；绿增强 → 两者皆降）
+        float gU = S3Clampf(gB / gY, 0.30f, 3.0f);
+        float gV = S3Clampf(gR / gY, 0.30f, 3.0f);
 
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        @try {
-            [S3Context() render:outImg toCVPixelBuffer:scratch bounds:ext colorSpace:cs];
-            S3CopyBuffer(scratch, pb);
-            sRendered = YES;
-        } @catch (NSException *e) {
-            NSLog(@"[S3Cam] tri-color render threw: %@", e.reason);
+        uint8_t tY[256], tU[256], tV[256];
+        for (int i = 0; i < 256; i++) {
+            int y = (int)lrintf(i * gY);
+            tY[i] = (uint8_t)(y < 0 ? 0 : (y > 255 ? 255 : y));
+            int u = (int)lrintf(128.0f + (i - 128.0f) * gU);
+            tU[i] = (uint8_t)(u < 0 ? 0 : (u > 255 ? 255 : u));
+            int v = (int)lrintf(128.0f + (i - 128.0f) * gV);
+            tV[i] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
         }
-        CGColorSpaceRelease(cs);
+
+        if (CVPixelBufferLockBaseAddress(pb, 0) == kCVReturnSuccess) {
+            size_t planes = CVPixelBufferGetPlaneCount(pb);
+            if (planes >= 1) {
+                uint8_t *yp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+                size_t yw = CVPixelBufferGetWidthOfPlane(pb, 0);
+                size_t yh = CVPixelBufferGetHeightOfPlane(pb, 0);
+                size_t yr = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+                if (yp && yw > 0 && yh > 0) {
+                    vImage_Buffer yb = { .data = yp, .height = yh, .width = yw, .rowBytes = yr };
+                    vImageTableLookUp_Planar8(&yb, &yb, tY, kvImageNoFlags);
+                }
+            }
+            if (planes >= 2) {
+                uint8_t *uvp = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+                size_t uvw = CVPixelBufferGetWidthOfPlane(pb, 1);
+                size_t uvh = CVPixelBufferGetHeightOfPlane(pb, 1);
+                size_t uvr = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+                if (uvp && uvw > 0 && uvh > 0) {
+                    // 交错 CbCr：每对 2 字节，U 查 tU、V 查 tV
+                    for (size_t row = 0; row < uvh; row++) {
+                        uint8_t *q = uvp + row * uvr;
+                        for (size_t c = 0; c < uvw; c++, q += 2) {
+                            q[0] = tU[q[0]];
+                            q[1] = tV[q[1]];
+                        }
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, 0);
+            sRendered = YES;
+        }
     }
 
-    CVPixelBufferRelease(scratch);
+
 
     {
         // 不管 verbose 开没开都把取色结果写进 status —— 测三色的时候
@@ -210,9 +247,12 @@ void S3ApplyTriColorToBuffer(CVPixelBufferRef pb, CMSampleBufferRef sb) {
         static NSUInteger stFrames = 0;
         if (++stFrames % 15 == 0) {
             S3LightSample stLs = [feed current];
-            VCamSetRuntimeStatus(@"triLight",
-                [NSString stringWithFormat:@"R=%.2f G=%.2f B=%.2f conf=%.2f feed=%ld",
-                 stLs.r, stLs.g, stLs.b, stLs.confidence, (long)[feed status]]);
+            NSString *lightStr = [NSString stringWithFormat:@"R=%.2f G=%.2f B=%.2f conf=%.2f feed=%ld",
+                                  stLs.r, stLs.g, stLs.b, stLs.confidence, (long)[feed status]];
+            VCamSetRuntimeStatus(@"triLight", lightStr);
+            // SpringBoard 侧写的那份 status 菜单读不到（status 是按进程分文件的），
+            // 所以由采集侧把自己收到的光同时报一份，面板才有 R/G/B 可看。
+            VCamSetRuntimeStatus(@"screenLight", lightStr);
         }
     }
 
