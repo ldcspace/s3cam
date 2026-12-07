@@ -301,7 +301,10 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
 
     if (ok && (sApplied % 90) == 1) {
         VCamSetRuntimeStatus(@"remoteVideo",
-            [NSString stringWithFormat:@"src=%@ %@", source, S3RemoteVideoStatus()]);
+            [NSString stringWithFormat:@"src=%@ applied=%llu copy=%llu gpu=%llu bf=%llu %@", source,
+             (unsigned long long)sApplied, (unsigned long long)sBlitCopy,
+             (unsigned long long)sBlitGPU, (unsigned long long)sBlitFail,
+             S3RemoteVideoStatus()]);
         NSLog(@"[S3Cam] remote video: %@ applied=%llu", source, (unsigned long long)sApplied);
     }
     return ok;
