@@ -18,10 +18,10 @@ permissions:
 jobs:
   build:
     name: Build rootless and RootHide packages
-    # macOS runner 在 private 仓库里按 10 倍分钟计费，配额早就烧完了，
-    # 表现为 runner 分配失败（runner_name 空、steps 空、5 秒退出）。
-    # Theos 在 Linux 上是原生支持的，换过来按 1 倍计费。
-    runs-on: ubuntu-latest
+    # public 仓库的 Actions 不计分钟数，macOS runner 免费，
+    # 所以这里可以继续用 macOS —— Linux 交叉编译 iOS 需要 ld64 那一整套
+    # cctools 工具链，theos 不预装，搭起来比用 macOS 贵得多。
+    runs-on: macos-latest
     env:
       THEOS: ${{ github.workspace }}/theos
       TRICOLOR: ${{ github.event.inputs.tricolor || '1' }}
@@ -54,14 +54,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            make clang dpkg-dev fakeroot libssl-dev git curl unzip xz-utils
-          # Linux 上的 Theos 需要一个能用的 ldid 来签名 dylib
-          sudo curl -fsSL -o /usr/local/bin/ldid \
-            https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
-          sudo chmod +x /usr/local/bin/ldid
-          ldid -h >/dev/null 2>&1 || echo "ldid present"
+          brew install dpkg ldid make
 
       - name: Install Theos and iOS SDKs
         if: steps.theos-cache.outputs.cache-hit != 'true'
@@ -81,8 +74,10 @@ jobs:
           set -euo pipefail
           test -f "$THEOS/makefiles/common.mk"
           find "$THEOS/sdks" -maxdepth 1 -type d -name '*.sdk' -print -quit | grep -q .
-          which ldid
-          ldid -h 2>&1 | head -2 || true
+          which ldid || true
+
+      - name: Set up GNU Make
+        run: echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Prepare maintainer scripts
         shell: bash
@@ -105,7 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           make clean
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TRICOLOR="$TRICOLOR" -j"$(nproc)"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TRICOLOR="$TRICOLOR" -j"$(sysctl -n hw.ncpu)"
           mkdir -p dist
           set -- packages/*.deb
           test -f "$1"
@@ -121,7 +116,7 @@ jobs:
           set -euo pipefail
           make clean
           rm -f packages/*.deb
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TRICOLOR="$TRICOLOR" -j"$(nproc)"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TRICOLOR="$TRICOLOR" -j"$(sysctl -n hw.ncpu)"
           set -- packages/*.deb
           test -f "$1"
           if [ "$TRICOLOR" = "0" ]; then
