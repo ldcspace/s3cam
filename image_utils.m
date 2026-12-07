@@ -913,6 +913,9 @@ static void VCamRenderPreparedFrame(void) {
         NSInteger rotationValue = 0;
         CIContext *renderContext = nil;
         CGColorSpaceRef renderColorSpace = NULL;
+        // 提到函数级：合成调用在 @synchronized 块之外，需要这个值判断
+        // 「当前几何是不是最新的那条」（决定要不要叠人脸光）。
+        NSInteger newestIndex = -1;
 
         @synchronized (sLock) {
             sRenderRequested = NO;
@@ -949,7 +952,7 @@ static void VCamRenderPreparedFrame(void) {
             };
 
             CFTimeInterval now = CACurrentMediaTime();
-            NSInteger newestIndex = VCamNewestGeometryIndexLocked();
+            newestIndex = VCamNewestGeometryIndexLocked();
             if (newestIndex >= 0 &&
                 VCamGeometryIsDueForRenderLocked(&sGeometries[newestIndex], newestIndex, newestIndex, now)) {
                 NSInteger candidateSlot = pickSlot(&sGeometries[newestIndex]);
