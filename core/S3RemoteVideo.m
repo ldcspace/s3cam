@@ -16,6 +16,7 @@
 #import "S3RemoteVideo.h"
 #import "S3VideoIPC.h"
 #import "S3MediaGate.h"
+#import "S3Config.h"
 #import "S3MjpegReader.h"
 #import "S3StreamReceiver.h"
 #import "vcam_shared.h"
@@ -49,6 +50,8 @@ static uint64_t  sBlitGPU = 0;
 static uint64_t  sBlitFail = 0;
 static uint64_t  sBlitSkip = 0;
 static uint64_t  sBlitScale = 0;
+static uint8_t  *sRotBuf = NULL;
+static size_t    sRotCap = 0;
 
 static NSUInteger sSeqFrames = 0;
 static NSString  *sSeqDir = nil;
@@ -189,10 +192,19 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 /// 采集回调里绝不能用 CoreImage 处理 420f：那会把 mediaserverd 直接搞崩。
 /// 目标尺寸是浮动的（预览 1334x750、全尺寸 1440x1080 都可能），
 /// 所以不能指望 PC 端对上尺寸，这里必须能缩。
-static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst) {
+static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
     if (!src || !dst) return NO;
     if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) return NO;
     if (CVPixelBufferGetPlaneCount(src) < 2 || CVPixelBufferGetPlaneCount(dst) < 2) return NO;
+
+    // vcam 菜单里的旋转设置一直没生效，就是因为这里从没读过它。
+    // 竖屏素材塞进横屏采集画面时，不转就会是一块横向压缩的图。
+    int rot = ((rotationDeg % 360) + 360) % 360;
+    if (rot == 90 || rot == 270) {
+        // 旋转后宽高互换
+    } else if (rot != 180) {
+        rot = 0;
+    }
 
     size_t sw = CVPixelBufferGetWidth(src),  sh = CVPixelBufferGetHeight(src);
     size_t dw = CVPixelBufferGetWidth(dst),  dh = CVPixelBufferGetHeight(dst);
@@ -217,11 +229,13 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst) {
     }
 
     // 等比：取较小的缩放比，保证整幅都在画面内
-    double sx = (double)dw / (double)sw;
-    double sy = (double)dh / (double)sh;
+    size_t ew = (rot == 90 || rot == 270) ? sh : sw;
+    size_t eh = (rot == 90 || rot == 270) ? sw : sh;
+    double sx = (double)dw / (double)ew;
+    double sy = (double)dh / (double)eh;
     double scale = (sx < sy) ? sx : sy;
-    size_t outW = (size_t)(sw * scale);
-    size_t outH = (size_t)(sh * scale);
+    size_t outW = (size_t)(ew * scale);
+    size_t outH = (size_t)(eh * scale);
     if (outW > dw) outW = dw;
     if (outH > dh) outH = dh;
 
@@ -250,6 +264,25 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst) {
         size_t oy = (p == 0) ? offY : (offY / 2);
 
         vImage_Buffer sb = { .data = sp, .height = ph, .width = pw, .rowBytes = sr };
+
+        // 需要旋转时先转到一张复用的临时缓冲，再拿它去缩放
+        vImage_Buffer rb;
+        if (rot == 90 || rot == 270 || rot == 180) {
+            size_t rw = (rot == 180) ? pw : ph;
+            size_t rh = (rot == 180) ? ph : pw;
+            size_t need = rw * rh;
+            if (need > sRotCap) {
+                uint8_t *nb = realloc(sRotBuf, need);
+                if (!nb) continue;
+                sRotBuf = nb;
+                sRotCap = need;
+            }
+            if (!sRotBuf) continue;
+            rb = (vImage_Buffer){ .data = sRotBuf, .height = rh, .width = rw, .rowBytes = rw };
+            vImageRotate90_Planar8(&sb, &rb, (uint8_t)(rot / 90), 0, kvImageNoFlags);
+            sb = rb;
+        }
+
         vImage_Buffer db;
         db.height   = tph;
         db.width    = tpw;
@@ -316,7 +349,7 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             sBlitCopy++;
         } else {
             // 尺寸不符：用 vImage 在 CPU 上等比缩放，不碰 GPU。
-            if (S3ScalePlanes(streamPB, pb)) {
+            if (S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg)) {
                 sBlitScale++;
             } else {
                 sBlitSkip++;
