@@ -32,7 +32,8 @@ S3Cam_FILES = Tweak.x \
               core/S3MediaGate.m \
               core/S3MjpegReader.m \
               core/S3H264Decoder.m \
-              core/S3StreamReceiver.m
+              core/S3StreamReceiver.m \
+              core/S3Blit.m
 
 S3Cam_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-function
 S3Cam_FRAMEWORKS = Foundation UIKit CoreGraphics CoreVideo AVFoundation CoreMedia Accelerate \

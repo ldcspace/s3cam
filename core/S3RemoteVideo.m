@@ -19,6 +19,7 @@
 #import "S3Config.h"
 #import "S3MjpegReader.h"
 #import "S3StreamReceiver.h"
+#import "S3Blit.h"
 #import "vcam_shared.h"
 #import <CoreImage/CoreImage.h>
 #import <Accelerate/Accelerate.h>
@@ -56,6 +57,10 @@ static uint32_t  sFailSrcFmt = 0;     // 最近一次 planar 失败时的源格�
 static uint32_t  sFailDstFmt = 0;     // 目标格式
 static size_t    sFailSrcW = 0, sFailSrcH = 0, sFailDstW = 0, sFailDstH = 0;
 static size_t    sRotCap = 0;
+static CFAbsoluteTime sLastStreamFrameAt = 0;   // 最近一次真正取到流帧的时刻
+
+// 前置声明：S3ScalePlanes 在文件前半段，S3PadPlanes 定义在后半段。
+static void S3PadPlanes(CVPixelBufferRef dst);
 
 static NSUInteger sSeqFrames = 0;
 static NSString  *sSeqDir = nil;
@@ -291,6 +296,10 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
     size_t dw = CVPixelBufferGetWidth(dst),  dh = CVPixelBufferGetHeight(dst);
     if (sw < 2 || sh < 2 || dw < 2 || dh < 2) { sFailWhy[2]++; return NO; }
 
+    // 先把目标刷成黑电平。我们的图像是居中的一块，四周如果不刷，
+    // 留下的就是上一个画手（vcam）的像素 —— 三层叠加里那层残留。
+    S3PadPlanes(dst);
+
     if (CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) { sFailWhy[3]++; return NO; }
     if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) {
         CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
@@ -418,6 +427,33 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
 
 #pragma mark - 主入口
 
+/// 流是否还在出新帧。Tweak.x 用它决定这一帧归谁画。
+/// 判据是「最近 500ms 内取到过流帧」，而不是「这一帧画上没有」——
+/// 后者会让缩放失败的那些帧退回 vcam，相邻帧交替，看起来就是叠加。
+BOOL S3StreamHasFreshFrame(void) {
+    if (sLastStreamFrameAt <= 0) return NO;
+    return (CFAbsoluteTimeGetCurrent() - sLastStreamFrameAt) < 0.5;
+}
+
+/// 把目标整块刷成黑电平。必须在写图像之前做：
+/// 我们的写入是居中一块，四周不刷就会留下上一个画手（vcam）的像素。
+static void S3PadPlanes(CVPixelBufferRef dst) {
+    if (!dst || !CVPixelBufferIsPlanar(dst)) return;
+    OSType fmt = CVPixelBufferGetPixelFormatType(dst);
+    uint8_t padY  = (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) ? 16 : 0;
+    uint8_t padUV = 128;
+    if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess) return;
+    size_t planes = CVPixelBufferGetPlaneCount(dst);
+    for (size_t p = 0; p < planes && p < 2; p++) {
+        uint8_t *base = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(dst, p);
+        size_t rows = CVPixelBufferGetHeightOfPlane(dst, p);
+        size_t rb   = CVPixelBufferGetBytesPerRowOfPlane(dst, p);
+        if (!base || rows == 0 || rb == 0) continue;
+        memset(base, (p == 0) ? padY : padUV, rows * rb);
+    }
+    CVPixelBufferUnlockBaseAddress(dst, 0);
+}
+
 BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     if (!pb) return NO;
 
@@ -438,6 +474,7 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
 
     CVPixelBufferRef streamPB = [[S3StreamReceiver shared] copyLatestFrame];
     if (streamPB) {
+        sLastStreamFrameAt = CFAbsoluteTimeGetCurrent();
         // 尺寸与像素格式都必须完全一致才允许直拷
         BOOL compatible = (CVPixelBufferGetWidth(streamPB) == tw &&
                            CVPixelBufferGetHeight(streamPB) == th &&
@@ -452,10 +489,18 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             // 尺寸和像素格式都一致，按平面直拷，零换算
             painted = S3CopyPlanesIfCompatible(streamPB, pb);
             if (painted) sBlitCopy++; else sBlitSkip++;
-        } else if (CVPixelBufferIsPlanar(streamPB) && CVPixelBufferIsPlanar(pb)) {
-            // 尺寸不符：CPU 缩放。UV 行偏移已经修正（oy/2），
-            // 之前半幅黑白就是那个错位造成的。
-            painted = S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg);
+        } else if (CVPixelBufferIsPlanar(streamPB)) {
+            // 尺寸不符、或目标是打包格式：交给 S3Blit 做「旋转 + 等比缩放 + 居中」。
+            //
+            // 它先把整块目标刷成黑电平再写图像，所以不会留下上一步画的像素；
+            // 双平面 420f 和打包 yuvs 两种目标都覆盖 —— 后摄采集 buffer 就是
+            // yuvs，之前 `CVPixelBufferIsPlanar(dst)` 为假导致整帧被跳过，
+            // 那一段时间显示的一直是原画面。
+            int rot = (int)[S3Config shared].rotationDeg;
+            OSType dstFmt = CVPixelBufferGetPixelFormatType(pb);
+            uint8_t padY  = (dstFmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) ? 16 : 0;
+            uint8_t padUV = 128;
+            painted = S3BlitFrame(streamPB, pb, rot, padY, padUV) ? YES : NO;
             if (painted) sBlitScale++; else sBlitSkip++;
         } else {
             sBlitSkip++;

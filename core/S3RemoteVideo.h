@@ -15,5 +15,10 @@
 /// 如果当前选的是视频，用 SpringBoard 送来的帧覆盖 pb。返回 YES 表示写过。
 BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb);
 
+/// 流是否还在出新帧（判据：最近 500ms 内取到过流帧）。
+/// Tweak.x 用它决定这一帧归谁画 —— 必须和「这一帧画上没有」分开，
+/// 否则缩放失败的那些帧会退回 vcam，造成相邻帧交替叠加。
+BOOL S3StreamHasFreshFrame(void);
+
 /// 远程通道状态摘要，进日志用
 NSString *S3RemoteVideoStatus(void);

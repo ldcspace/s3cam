@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.9.5"
+#define S3CAM_BUILD_STAMP @"1.10.0"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -55,12 +55,18 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
 
-        // 回到最保守的形态：vcam 原生的替换照常执行，它处理照片是可靠的
-        // （用户实测 1.1.0 前后摄和拍照都完美）。我们的流只在「尺寸和像素格式
-        // 完全一致」时才覆盖，不做缩放、不做旋转 —— 任何需要换算的路径都可能
-        // 画错位，这几版的三层叠加和半幅黑白都出在那里。
-        drawReplacementOntoBuffer(imageBuffer);
-        S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        // 每帧只允许一个画手，判据是「流是否活跃」，不是「这一帧画上没有」。
+        //
+        // 之前的三层叠加就是这么来的：vcam 先把整块 buffer 画满，我们的流再
+        // 往中间一块上写，四周就留下 vcam 的像素；而缩放失败的那些帧又完全
+        // 不写，于是相邻帧在「vcam 画面」和「我们的画面」之间来回跳。
+        //
+        // 现在流一旦活跃就完全不调 vcam，流停了（500ms 没有新帧）才交回它。
+        if (S3StreamHasFreshFrame()) {
+            S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        } else {
+            drawReplacementOntoBuffer(imageBuffer);
+        }
 
 #ifndef S3_TRICOLOR_OFF
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
