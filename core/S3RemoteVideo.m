@@ -198,7 +198,7 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 /// vImage 没有 CbCr8 的旋转函数（只有 Planar8 / ARGB8888 / CbCr16F），
 /// 而用 Planar8 转会把每对 Cb/Cr 拆成两半，颜色就散了。
 /// 这里按 2 字节样本整体搬运，Cb 和 Cr 永远待在一起。
-__attribute__((unused)) static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quarterTurns) {
+static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quarterTurns) {
     if (!src || !dst || !src->data || !dst->data) return;
     size_t sw = src->width, sh = src->height;      // 以 CbCr 对为单位
     size_t dw = dst->width, dh = dst->height;
@@ -230,7 +230,7 @@ __attribute__((unused)) static void S3RotateCbCr(const vImage_Buffer *src, vImag
 /// 在 30fps 的采集回调里就是掉帧的来源。而下游是刷脸检测，
 /// 它看的是颜色和整体亮度响应，不是纹理细节 —— 锯齿对它没有影响。
 /// 同一个目标尺寸下，这条路径比 vImage 快三到五倍。
-__attribute__((unused)) static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst,
+static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst,
                                 size_t cropX, size_t cropY, size_t cropW, size_t cropH) {
     if (!src || !dst || !src->data || !dst->data) return;
     if (dst->width < 1 || dst->height < 1 || src->width < 1 || src->height < 1) return;
@@ -264,7 +264,7 @@ __attribute__((unused)) static void S3ScaleNearestPlane(const vImage_Buffer *src
 /// 采集回调里绝不能用 CoreImage 处理 420f：那会把 mediaserverd 直接搞崩。
 /// 目标尺寸是浮动的（预览 1334x750、全尺寸 1440x1080 都可能），
 /// 所以不能指望 PC 端对上尺寸，这里必须能缩。
-__attribute__((unused)) static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
+static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
     if (!src || !dst) return NO;
     if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) {
         sFailWhy[0]++;
@@ -449,16 +449,31 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         // 结果缩放失败时两边都没画，画面是原相机，而且没有任何提示。
         BOOL painted = NO;
         if (compatible) {
-            // 尺寸和像素格式都一致，按平面直拷。这是唯一可靠的路径。
+            // 尺寸和像素格式都一致，按平面直拷，零换算
             painted = S3CopyPlanesIfCompatible(streamPB, pb);
             if (painted) sBlitCopy++; else sBlitSkip++;
+        } else if (CVPixelBufferIsPlanar(streamPB) && CVPixelBufferIsPlanar(pb)) {
+            // 尺寸不符：CPU 缩放。UV 行偏移已经修正（oy/2），
+            // 之前半幅黑白就是那个错位造成的。
+            painted = S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg);
+            if (painted) sBlitScale++; else sBlitSkip++;
         } else {
-            // 尺寸不符就交给 vcam 原生替换，我们什么都不画。
-            // 缩放/旋转这几版已经证明会在 UV 平面写错位置，
-            // 与其画半幅错位的图，不如不画。
             sBlitSkip++;
         }
         CVPixelBufferRelease(streamPB);
+
+        // 不管画成没画成都要报数。之前只在成功时写 status，
+        // 尺寸不匹配的那些帧连 skip 都看不见，面板一直显示「未调用」，
+        // 完全判断不出是没流、还是流来了但尺寸对不上。
+        static NSUInteger sReportTick = 0;
+        if ((++sReportTick % 30) == 1) {
+            VCamSetRuntimeStatus(@"renderStat",
+                [NSString stringWithFormat:@"in=%zux%zu applied=%llu copy=%llu scale=%llu skip=%llu",
+                 tw, th, (unsigned long long)sApplied,
+                 (unsigned long long)sBlitCopy, (unsigned long long)sBlitScale,
+                 (unsigned long long)sBlitSkip]);
+        }
+
         if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换
         sApplied++;
         if ((sApplied % 30) == 1) {
