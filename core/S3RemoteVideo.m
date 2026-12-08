@@ -426,8 +426,6 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
     size_t th = CVPixelBufferGetHeight(pb);
     if (tw < 2 || th < 2) return NO;
 
-    S3MjpegReader *mj = [S3MjpegReader shared];
-
     // ── 0. TCP:5000 的 H.264 流：本地视频和 OBS 共用这条管子。
     //     解码走 VTDecompressionSession（进程内本地调用），不是 AVAssetReader。
     // 幂等：ctor 已经起过的话直接返回
