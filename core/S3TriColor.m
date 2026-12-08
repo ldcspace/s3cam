@@ -151,15 +151,28 @@ void S3ApplyTriColorToBuffer(CVPixelBufferRef pb, CMSampleBufferRef sb) {
     if (cfg.pinnedTier >= 0 && cfg.pinnedTier <= 2) tier = (S3PerfTier)cfg.pinnedTier;
     S3TierProfile prof = S3TierProfileFor(tier);
 
-    CGRect face = CGRectNull;
-    face = [[S3FaceMask shared] updateWithPixelBuffer:pb
-                                          orientation:(CGImagePropertyOrientation)cfg.faceOrientation];
-
     S3Photometry *ph = [S3Photometry shared];
     ph.latencyMs = cfg.latencyMs;
     ph.integrationMs = cfg.integrationMs;
     CMTime pts = sb ? CMSampleBufferGetPresentationTimeStamp(sb) : kCMTimeInvalid;
+
+    // 先看屏幕当前有没有光，再决定要不要做后面的重活。
+    // 之前人脸检测排在这一步前面，等于每帧都跑一次 Vision —— 即使屏幕全黑、
+    // 这次着色最终什么也不会改。A10 上单帧十几毫秒，正好吃掉采集预算，
+    // 表现就是「画面没被替换，但整条相机管线变慢动作」。
     S3LightSample light = [ph lightForPresentationTime:pts];
+    float luma = light.r * 0.299f + light.g * 0.587f + light.b * 0.114f;
+    if (luma < 0.004f || light.confidence < 0.01f) {
+        static NSUInteger sSkipTicks = 0;
+        if ((++sSkipTicks % 120) == 1) {
+            VCamSetRuntimeStatus(@"triLight", @"idle: 屏幕无光，跳过");
+        }
+        return;
+    }
+
+    CGRect face = CGRectNull;
+    face = [[S3FaceMask shared] updateWithPixelBuffer:pb
+                                          orientation:(CGImagePropertyOrientation)cfg.faceOrientation];
 
     float awbR = 1.0f, awbG = 1.0f, awbB = 1.0f, expRatio = 1.0f;
     [ph awbShiftR:&awbR g:&awbG b:&awbB];
