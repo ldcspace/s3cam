@@ -441,23 +441,25 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
                            CVPixelBufferGetPixelFormatType(streamPB) ==
                            CVPixelBufferGetPixelFormatType(pb));
 
+        // 返回值必须反映「这一帧到底画上去了没有」。
+        // 之前只要拿到流帧就 return YES，于是 Tweak.x 那边会跳过 vcam 的替换 ——
+        // 结果缩放失败时两边都没画，画面是原相机，而且没有任何提示。
+        BOOL painted = NO;
         if (compatible) {
             // PC 端已缩放到采集尺寸：CPU 直拷，零 GPU，也不碰 CoreImage
-            S3CopyPlanesIfCompatible(streamPB, pb);
-            sBlitCopy++;
+            painted = S3CopyPlanesIfCompatible(streamPB, pb);
+            if (painted) sBlitCopy++; else sBlitSkip++;
         } else if (!CVPixelBufferIsPlanar(pb)) {
             // 后摄采集是打包格式 yuvs，平面通路处理不了。
             // 手写转换留到下一版，这里先如实计数，不再假装成功。
             sBlitSkip++;
         } else {
             // 尺寸不符：用 vImage 在 CPU 上等比缩放，不碰 GPU。
-            if (S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg)) {
-                sBlitScale++;
-            } else {
-                sBlitSkip++;
-            }
+            painted = S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg);
+            if (painted) sBlitScale++; else sBlitSkip++;
         }
         CVPixelBufferRelease(streamPB);
+        if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换
         sApplied++;
         if ((sApplied % 30) == 1) {
             VCamSetRuntimeStatus(@"renderStat",

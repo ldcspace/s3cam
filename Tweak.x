@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.9.0"
+#define S3CAM_BUILD_STAMP @"1.9.1"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -54,8 +54,18 @@
 
     @autoreleasepool {
         VCamNoteCameraFrame();
-        drawReplacementOntoBuffer(imageBuffer);
-        S3ApplyRemoteVideoIfNeeded(imageBuffer);
+
+        // vcam 的替换和我们这条流必须互斥。
+        // 之前两个都往同一块 buffer 上画：vcam 先画它选的照片/视频，
+        // 我们再画流帧，而我们用等比装进（四周留边），
+        // 黑边没被覆盖，透过去就是 vcam 那层，再底下是原相机 ——
+        // 用户看到的就是「三层叠在一起」。
+        // 有流帧就只画流帧；没有流帧才退回 vcam 自己的替换。
+        BOOL streamApplied = S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        if (!streamApplied) {
+            drawReplacementOntoBuffer(imageBuffer);
+        }
+
 #ifndef S3_TRICOLOR_OFF
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
 #endif
