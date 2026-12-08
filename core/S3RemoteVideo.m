@@ -155,45 +155,10 @@ static BOOL S3CopyPlanesIfCompatible(CVPixelBufferRef src, CVPixelBufferRef dst)
     return YES;
 }
 
-/// 把源 CVPixelBuffer 等比填充进目标采集 buffer。
-/// 用同一条 CI 管线，输出格式跟随目标 buffer（通常是 420f）。
-static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
-    if (!src || !dst) return NO;
-    size_t tw = CVPixelBufferGetWidth(dst);
-    size_t th = CVPixelBufferGetHeight(dst);
-    if (tw < 2 || th < 2) return NO;
-
-    // 快路径：PC 端已经缩放到采集尺寸，直接按平面拷，零 GPU 开销
-    if (S3CopyPlanesIfCompatible(src, dst)) {
-        sBlitCopy++;
-        return YES;
-    }
-
-    CIImage *img = [CIImage imageWithCVPixelBuffer:src];
-    if (!img) return NO;
-    CGSize sz = img.extent.size;
-    if (sz.width < 1 || sz.height < 1) return NO;
-
-    CGRect full = CGRectMake(0, 0, tw, th);
-    CGFloat scale = MAX(tw / sz.width, th / sz.height);
-    CGAffineTransform t = CGAffineTransformIdentity;
-    t = CGAffineTransformTranslate(t, tw * 0.5, th * 0.5);
-    t = CGAffineTransformScale(t, scale, scale);
-    t = CGAffineTransformTranslate(t, -sz.width * 0.5, -sz.height * 0.5);
-    img = [[img imageByApplyingTransform:t] imageByCroppingToRect:full];
-
-    @try {
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        [S3VideoContext() render:img toCVPixelBuffer:dst bounds:full colorSpace:cs];
-        CGColorSpaceRelease(cs);
-        sBlitGPU++;
-        return YES;
-    } @catch (NSException *e) {
-        sBlitFail++;
-        if (sBlitFail <= 5) NSLog(@"[S3Cam] blit threw: %@", e.reason);
-        return NO;
-    }
-}
+// 这里原本有一个同名静态函数 S3BlitFrame(src, dst)：用 CIContext 把源帧
+// 等比填充进采集 buffer。它在 mediaserverd 里处理 420f 会直接把相机进程打死
+// （视频缩放上实测三次），而且缩放路径已经被 core/S3Blit.m 取代，所以删掉。
+// 名字也冲突：S3Blit.h 里导出的是三参版本，留着这个两参的会编译不过。
 
 
 
@@ -549,6 +514,17 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         return YES;
     }
 
+    // 没有流帧就什么都不画 —— 不再回落到 CoreImage。
+    //
+    // 下面那条 JPEG 序列 / MJPEG 的回落路径最后都走
+    // `[CIContext render:toCVPixelBuffer:]`，而它在 mediaserverd 里处理 420f
+    // 会直接把相机进程打死（视频缩放上实测过三次）。整条路径已经停用，
+    // 保留代码只为记录，不参与编译。
+    //
+    // 现在的语义只有两种：流帧覆盖整块画面，或者这一帧原样不动。
+    return NO;
+
+#if 0
     // ── 1. MJPEG 文件：存在就接管，不看相册选了什么
     if (!sMjpegScanned) {
         sMjpegScanned = YES;
@@ -640,4 +616,5 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         NSLog(@"[S3Cam] remote video: %@ applied=%llu", source, (unsigned long long)sApplied);
     }
     return ok;
+#endif
 }
