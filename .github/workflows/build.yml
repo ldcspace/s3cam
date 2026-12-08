@@ -21,7 +21,10 @@ jobs:
     # public 仓库的 Actions 不计分钟数，macOS runner 免费，
     # 所以这里可以继续用 macOS —— Linux 交叉编译 iOS 需要 ld64 那一整套
     # cctools 工具链，theos 不预装，搭起来比用 macOS 贵得多。
-    runs-on: macos-latest
+    # macos-latest 在 2026-12 起会解析到一个当前免费层拿不到配额的镜像，
+    # 表现是 job 排队 15 分钟后被 cancelled、runner 名为空、steps 为空。
+    # 这里显式钉一个可用版本。
+    runs-on: macos-15
     env:
       THEOS: ${{ github.workspace }}/theos
       TRICOLOR: ${{ github.event.inputs.tricolor || '1' }}
