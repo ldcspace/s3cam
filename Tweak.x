@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.9.1"
+#define S3CAM_BUILD_STAMP @"1.9.2"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -55,15 +55,26 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
 
-        // vcam 的替换和我们这条流必须互斥。
-        // 之前两个都往同一块 buffer 上画：vcam 先画它选的照片/视频，
-        // 我们再画流帧，而我们用等比装进（四周留边），
-        // 黑边没被覆盖，透过去就是 vcam 那层，再底下是原相机 ——
-        // 用户看到的就是「三层叠在一起」。
-        // 有流帧就只画流帧；没有流帧才退回 vcam 自己的替换。
+        // vcam 自己的替换彻底停用。
+        // 上一版按「流没画上才退回 vcam」处理，但缩放偶尔失败时会返回 NO，
+        // 那些帧又交给 vcam 画，两种画面交替出现 —— 看上去仍然是叠加。
+        // 这里直接不调用，只保留流这一条路。
         BOOL streamApplied = S3ApplyRemoteVideoIfNeeded(imageBuffer);
-        if (!streamApplied) {
-            drawReplacementOntoBuffer(imageBuffer);
+        (void)streamApplied;
+
+        // 统计 hook 被触发的次数和每次的尺寸，用来判断是不是同一个 buffer
+        // 被多条输出重复处理（三层叠加也可能是这个原因）。
+        {
+            static NSUInteger sHookCount = 0;
+            static size_t sLastW = 0, sLastH = 0;
+            size_t w = CVPixelBufferGetWidth(imageBuffer);
+            size_t h = CVPixelBufferGetHeight(imageBuffer);
+            if (w != sLastW || h != sLastH || (++sHookCount % 300) == 1) {
+                sLastW = w; sLastH = h;
+                VCamSetRuntimeStatus(@"hookDiag",
+                    [NSString stringWithFormat:@"#%lu %zux%zu stream=%d",
+                     (unsigned long)sHookCount, w, h, streamApplied ? 1 : 0]);
+            }
         }
 
 #ifndef S3_TRICOLOR_OFF

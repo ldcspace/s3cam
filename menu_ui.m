@@ -752,6 +752,7 @@ static NSInteger VCamCurrentRotation(void) {
         [NSString stringWithFormat:@"视频流：%@", runtime[@"streamStat"] ?: @"未启动"],
         [NSString stringWithFormat:@"渲染：%@", runtime[@"remoteVideo"] ?: @"未渲染"],
         [NSString stringWithFormat:@"注入计数：%@", runtime[@"renderStat"] ?: @"未调用"],
+        [NSString stringWithFormat:@"钩子：%@", runtime[@"hookDiag"] ?: @"无"],
         [NSString stringWithFormat:@"失败格式：%@", runtime[@"renderFmt"] ?: @"无"],
         [NSString stringWithFormat:@"屏幕光：%@", runtime[@"screenLight"] ?: @"无"],
         [NSString stringWithFormat:@"三色光强：%@", runtime[@"triLight"] ?: @"无"],
