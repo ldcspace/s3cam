@@ -198,7 +198,7 @@ static BOOL S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst) {
 /// vImage 没有 CbCr8 的旋转函数（只有 Planar8 / ARGB8888 / CbCr16F），
 /// 而用 Planar8 转会把每对 Cb/Cr 拆成两半，颜色就散了。
 /// 这里按 2 字节样本整体搬运，Cb 和 Cr 永远待在一起。
-static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quarterTurns) {
+__attribute__((unused)) static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quarterTurns) {
     if (!src || !dst || !src->data || !dst->data) return;
     size_t sw = src->width, sh = src->height;      // 以 CbCr 对为单位
     size_t dw = dst->width, dh = dst->height;
@@ -230,7 +230,7 @@ static void S3RotateCbCr(const vImage_Buffer *src, vImage_Buffer *dst, int quart
 /// 在 30fps 的采集回调里就是掉帧的来源。而下游是刷脸检测，
 /// 它看的是颜色和整体亮度响应，不是纹理细节 —— 锯齿对它没有影响。
 /// 同一个目标尺寸下，这条路径比 vImage 快三到五倍。
-static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst,
+__attribute__((unused)) static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst,
                                 size_t cropX, size_t cropY, size_t cropW, size_t cropH) {
     if (!src || !dst || !src->data || !dst->data) return;
     if (dst->width < 1 || dst->height < 1 || src->width < 1 || src->height < 1) return;
@@ -264,7 +264,7 @@ static void S3ScaleNearestPlane(const vImage_Buffer *src, vImage_Buffer *dst,
 /// 采集回调里绝不能用 CoreImage 处理 420f：那会把 mediaserverd 直接搞崩。
 /// 目标尺寸是浮动的（预览 1334x750、全尺寸 1440x1080 都可能），
 /// 所以不能指望 PC 端对上尺寸，这里必须能缩。
-static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
+__attribute__((unused)) static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotationDeg) {
     if (!src || !dst) return NO;
     if (!CVPixelBufferIsPlanar(src) || !CVPixelBufferIsPlanar(dst)) {
         sFailWhy[0]++;
@@ -449,17 +449,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         // 结果缩放失败时两边都没画，画面是原相机，而且没有任何提示。
         BOOL painted = NO;
         if (compatible) {
-            // PC 端已缩放到采集尺寸：CPU 直拷，零 GPU，也不碰 CoreImage
+            // 尺寸和像素格式都一致，按平面直拷。这是唯一可靠的路径。
             painted = S3CopyPlanesIfCompatible(streamPB, pb);
             if (painted) sBlitCopy++; else sBlitSkip++;
-        } else if (!CVPixelBufferIsPlanar(pb)) {
-            // 后摄采集是打包格式 yuvs，平面通路处理不了。
-            // 手写转换留到下一版，这里先如实计数，不再假装成功。
-            sBlitSkip++;
         } else {
-            // 尺寸不符：用 vImage 在 CPU 上等比缩放，不碰 GPU。
-            painted = S3ScalePlanes(streamPB, pb, (int)[S3Config shared].rotationDeg);
-            if (painted) sBlitScale++; else sBlitSkip++;
+            // 尺寸不符就交给 vcam 原生替换，我们什么都不画。
+            // 缩放/旋转这几版已经证明会在 UV 平面写错位置，
+            // 与其画半幅错位的图，不如不画。
+            sBlitSkip++;
         }
         CVPixelBufferRelease(streamPB);
         if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换

@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.9.3"
+#define S3CAM_BUILD_STAMP @"1.9.4"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -55,27 +55,12 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
 
-        // vcam 自己的替换彻底停用。
-        // 上一版按「流没画上才退回 vcam」处理，但缩放偶尔失败时会返回 NO，
-        // 那些帧又交给 vcam 画，两种画面交替出现 —— 看上去仍然是叠加。
-        // 这里直接不调用，只保留流这一条路。
-        BOOL streamApplied = S3ApplyRemoteVideoIfNeeded(imageBuffer);
-        (void)streamApplied;
-
-        // 统计 hook 被触发的次数和每次的尺寸，用来判断是不是同一个 buffer
-        // 被多条输出重复处理（三层叠加也可能是这个原因）。
-        {
-            static NSUInteger sHookCount = 0;
-            static size_t sLastW = 0, sLastH = 0;
-            size_t w = CVPixelBufferGetWidth(imageBuffer);
-            size_t h = CVPixelBufferGetHeight(imageBuffer);
-            if (w != sLastW || h != sLastH || (++sHookCount % 300) == 1) {
-                sLastW = w; sLastH = h;
-                VCamSetRuntimeStatus(@"hookDiag",
-                    [NSString stringWithFormat:@"#%lu %zux%zu stream=%d",
-                     (unsigned long)sHookCount, w, h, streamApplied ? 1 : 0]);
-            }
-        }
+        // 回到最保守的形态：vcam 原生的替换照常执行，它处理照片是可靠的
+        // （用户实测 1.1.0 前后摄和拍照都完美）。我们的流只在「尺寸和像素格式
+        // 完全一致」时才覆盖，不做缩放、不做旋转 —— 任何需要换算的路径都可能
+        // 画错位，这几版的三层叠加和半幅黑白都出在那里。
+        drawReplacementOntoBuffer(imageBuffer);
+        S3ApplyRemoteVideoIfNeeded(imageBuffer);
 
 #ifndef S3_TRICOLOR_OFF
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
