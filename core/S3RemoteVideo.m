@@ -390,11 +390,14 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
         } else {
             // UV 平面是交错的 CbCr，每个样本 2 字节。
             // 用 Planar8 缩它等于把 Cb 和 Cr 当成两张独立灰度图分别缩，
-            // 色彩信息被打散，画面就只剩亮度 —— 这就是变黑白的原因。
-            // CbCr8 按 2 字节样本处理，色度才不会丢。
-            db.data = dp + oy * dr + ox * 2;
-            // 色度用整源缩到整目标：UV 只占 1/4 像素，裁切偏差在这里肉眼看不出来，
-            // 而且 CbCr8 没有裁切参数，硬裁会引入色度块。
+            // 色彩信息被打散，画面就只剩亮度。
+            //
+            // 关键：UV 平面的高度只有 Y 的一半，所以行偏移必须用 oy/2。
+            // 之前这里直接用了 oy（Y 的行号），色度被写到错位的行上，
+            // 结果只有最上面一小条有颜色，其余全是灰度 —— 用户看到的正是这个。
+            size_t uvOffY = oy / 2;
+            size_t uvOffX = ox;                  // ox 已是 UV 样本单位
+            db.data = dp + uvOffY * dr + uvOffX * 2;
             vImageScale_CbCr8(&sb, &db, NULL, kvImageNoFlags);
         }
     }
