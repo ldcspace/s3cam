@@ -49,7 +49,7 @@ NSString *S3ConfigPathValue(void) {
     // 和我们的缩放器不是同一套坐标系；读它等于把别人的角度套到我们的 buffer 上，
     // 结果就是「菜单调了，预览对了，拍照录像又歪了」。
     // 现在彻底分开：StreamRotation 只影响我们注入的那一层。
-    self.rotationDeg = d[@"StreamRotation"] ? [d[@"StreamRotation"] doubleValue] : 0.0;
+    self.rotationDeg = d[@"StreamRotation"] ? [d[@"StreamRotation"] doubleValue] : 270.0;
 
     self.triColor   = d[@"TriColor"]  ? [d[@"TriColor"] boolValue]  : YES;
 

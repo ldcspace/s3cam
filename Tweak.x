@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.11.2"
+#define S3CAM_BUILD_STAMP @"1.12.0"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -63,8 +63,11 @@
         // 录像三处是同一套几何（旋转/缩放/偏移都由 sRotation 那几个值决定）。
         // 我们之前另写了一层直接画采集 buffer，绕开了这套几何 —— 同一个旋转值
         // 在三条路上表现不一致，这就是「预览对、拍照歪、录像又歪」的来源。
-        S3PumpStreamFrameToVCam();
-        drawReplacementOntoBuffer(imageBuffer);
+        // 视频走 CPU 缩放，避免 CoreImage 逐帧处理拖垮采集；静态照片仍由 vcam 合成。
+        if (S3StreamHasFreshFrame())
+            S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        else
+            drawReplacementOntoBuffer(imageBuffer);
 
 #ifndef S3_TRICOLOR_OFF
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
