@@ -527,8 +527,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             // 「拍照时缩小很多」。预览/录像的目标尺寸和流接近，装进去正好，
             // 所以那边仍然用 fit，不放大也不裁。
             BOOL bigDst = (tw * th) > (4u * 1024u * 1024u);
+            CFAbsoluteTime blitStart = CFAbsoluteTimeGetCurrent();
             painted = (bigDst ? S3BlitFrameFill(streamPB, pb, rot, padY, padUV)
                               : S3BlitFrame(streamPB, pb, rot, padY, padUV)) ? YES : NO;
+            sBlitMsSum += (CFAbsoluteTimeGetCurrent() - blitStart) * 1000.0;
+            sBlitMsCount++;
+            if (sBlitMsCount % 30 == 0) {
+                sBlitMsAvg = sBlitMsSum / (double)sBlitMsCount;
+            }
             if (painted) sBlitScale++; else sBlitSkip++;
         } else {
             sBlitSkip++;
@@ -543,14 +549,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         if ((++sReportTick % 30) == 1) {
             VCamSetRuntimeStatus(@"renderStat",
                 [NSString stringWithFormat:
-                 @"dst=%zux%zu src=%zux%zu rot=%d applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu fail[planar=%llu planes=%llu size=%llu locksrc=%llu lockdst=%llu alloc=%llu]",
+                 @"dst=%zux%zu src=%zux%zu rot=%d applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu fail[planar=%llu planes=%llu size=%llu locksrc=%llu lockdst=%llu alloc=%llu] ms=%.1f",
                  tw, th, sLastSrcW, sLastSrcH, sLastRot,
                  (unsigned long long)sApplied, (unsigned long long)sBlitCopy,
                  (unsigned long long)sBlitScale, (unsigned long long)sBlitSkip,
                  (unsigned long long)sBlitFail,
                  (unsigned long long)sFailWhy[0], (unsigned long long)sFailWhy[1],
                  (unsigned long long)sFailWhy[2], (unsigned long long)sFailWhy[3],
-                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5]]);
+                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5], sBlitMsAvg);
         }
 
         if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换
