@@ -58,6 +58,8 @@ static uint32_t  sFailDstFmt = 0;     // 目标格式
 static size_t    sFailSrcW = 0, sFailSrcH = 0, sFailDstW = 0, sFailDstH = 0;
 static size_t    sRotCap = 0;
 static CFAbsoluteTime sLastStreamFrameAt = 0;   // 最近一次真正取到流帧的时刻
+static size_t sLastSrcW = 0, sLastSrcH = 0;     // 最近一次缩放用的源尺寸
+static int    sLastRot = 0;                      // 最近一次实际下发的旋转角
 
 // 前置声明：S3ScalePlanes 在文件前半段，S3PadPlanes 定义在后半段。
 static void S3PadPlanes(CVPixelBufferRef dst);
@@ -459,7 +461,23 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             // 双平面 420f 和打包 yuvs 两种目标都覆盖 —— 后摄采集 buffer 就是
             // yuvs，之前 `CVPixelBufferIsPlanar(dst)` 为假导致整帧被跳过，
             // 那一段时间显示的一直是原画面。
-            int rot = (int)[S3Config shared].rotationDeg;
+            //
+            // ── 旋转按「方向差」算，不按菜单里的绝对角度 ──
+            // 之前直接把菜单值当下发角度：预览是横向 buffer，转 90 看着正好；
+            // 一按快门、一进录像，同一个 90 落到竖着的 still / 视频 buffer 上，
+            // 输出就歪了 —— 用户看到的就是「预览对、拍照和录像转 90 度」。
+            // 现在只有「源是竖的、目标是横的」这类方向冲突才补一次 90 度。
+            size_t sw = CVPixelBufferGetWidth(streamPB);
+            size_t sh = CVPixelBufferGetHeight(streamPB);
+            BOOL srcPortrait = sh > sw;
+            BOOL dstPortrait = th > tw;
+            int rot = 0;
+            if (srcPortrait != dstPortrait) rot = srcPortrait ? 90 : 270;
+
+            sLastSrcW = sw;
+            sLastSrcH = sh;
+            sLastRot = rot;
+
             OSType dstFmt = CVPixelBufferGetPixelFormatType(pb);
             uint8_t padY  = (dstFmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) ? 16 : 0;
             uint8_t padUV = 128;
@@ -476,8 +494,9 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         static NSUInteger sReportTick = 0;
         if ((++sReportTick % 30) == 1) {
             VCamSetRuntimeStatus(@"renderStat",
-                [NSString stringWithFormat:@"in=%zux%zu applied=%llu copy=%llu scale=%llu skip=%llu",
-                 tw, th, (unsigned long long)sApplied,
+                [NSString stringWithFormat:@"in=%zux%zu src=%zux%zu rot=%d applied=%llu copy=%llu scale=%llu skip=%llu",
+                 tw, th, sLastSrcW, sLastSrcH, sLastRot,
+                 (unsigned long long)sApplied,
                  (unsigned long long)sBlitCopy, (unsigned long long)sBlitScale,
                  (unsigned long long)sBlitSkip]);
         }
