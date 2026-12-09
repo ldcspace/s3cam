@@ -510,6 +510,18 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
                  (unsigned long)r.frames, r.diagnostic]);
         }
         return YES;
+    } else {
+        // 没有流帧也要报数。否则面板上「注入计数：未调用」分不清是
+        // 流没起来、还是这个函数根本没被调用 —— 上一轮就卡在这个歧义上：
+        // 视频流已经 dec=953 err=0，注入计数却还是「未调用」。
+        static uint64_t sNoFrame = 0;
+        if ((++sNoFrame % 120) == 1) {
+            S3StreamReceiver *r = [S3StreamReceiver shared];
+            VCamSetRuntimeStatus(@"renderStat",
+                [NSString stringWithFormat:@"no-frame polls=%llu conns=%lu decoded=%lu",
+                 (unsigned long long)sNoFrame,
+                 (unsigned long)r.connections, (unsigned long)r.frames]);
+        }
     }
 
     // 没有流帧就什么都不画 —— 不再回落到 CoreImage。

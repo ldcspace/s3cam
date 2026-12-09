@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.10.0"
+#define S3CAM_BUILD_STAMP @"1.10.1"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -55,17 +55,20 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
 
-        // 每帧只允许一个画手，判据是「流是否活跃」，不是「这一帧画上没有」。
+        // 每帧只允许一个画手。
         //
-        // 之前的三层叠加就是这么来的：vcam 先把整块 buffer 画满，我们的流再
-        // 往中间一块上写，四周就留下 vcam 的像素；而缩放失败的那些帧又完全
-        // 不写，于是相邻帧在「vcam 画面」和「我们的画面」之间来回跳。
-        //
-        // 现在流一旦活跃就完全不调 vcam，流停了（500ms 没有新帧）才交回它。
-        if (S3StreamHasFreshFrame()) {
-            S3ApplyRemoteVideoIfNeeded(imageBuffer);
-        } else {
+        // 顺序不能反：必须先让流画，它自己记录「这一帧取到了」；然后才用
+        // S3StreamHasFreshFrame() 判断这一帧归谁。上一版把判断放在前面，
+        // 结果是死锁 —— 流永远没机会被调用，活跃标志永远是假，永远不注入。
+        BOOL streamPainted = S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        BOOL streamAlive = S3StreamHasFreshFrame();
+
+        if (!streamAlive) {
+            // 流没在出帧：整帧交回 vcam，照片/录像走它自己的替换。
             drawReplacementOntoBuffer(imageBuffer);
+        } else if (!streamPainted) {
+            // 流活着但这一帧没画上（格式/尺寸异常）：保持原画面，绝不退回
+            // vcam —— 那又变成两种画面交替，也就是之前的三层叠加。
         }
 
 #ifndef S3_TRICOLOR_OFF
