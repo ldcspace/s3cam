@@ -690,6 +690,21 @@ static BOOL VCamDrawPreparedPhoto(CVPixelBufferRef target, CIImage *photo, CGRec
     return NO;
 }
 
+void VCamSubmitVideoFrame(CVPixelBufferRef frame) {
+    if (!frame) return;
+    @synchronized (sLock) {
+        if (sCurrentVideoBuffer == frame) return;
+        CVPixelBufferRetain(frame);
+        if (sCurrentVideoBuffer) CVPixelBufferRelease(sCurrentVideoBuffer);
+        sCurrentVideoBuffer = frame;
+        // 实时帧不带 preferredTransform：方向由菜单里的 rotation 决定，
+        // 和本地素材走同一套合成，不再分两条几何。
+        sVideoPreferredTransform = CGAffineTransformIdentity;
+        sCurrentMode = VCamModeVideo;
+        sRenderRevision++;
+    }
+}
+
 void drawReplacementOntoBuffer(CVPixelBufferRef targetBuffer) {
     if (!targetBuffer) return;
     size_t width = CVPixelBufferGetWidth(targetBuffer);

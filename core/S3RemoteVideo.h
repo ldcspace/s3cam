@@ -24,5 +24,10 @@ BOOL S3StreamHasFreshFrame(void);
 /// 拍照每次只来一帧，走不到「每 30 帧报一次」的通道，所以单独记。
 void S3NoteStillTarget(size_t width, size_t height);
 
+/// 取最新流帧并交给 vcam 自己的合成器（VCamSubmitVideoFrame）。
+/// 有帧返回 YES。合成、旋转、缩放、偏移全部由 vcam 那一套完成，
+/// 我们不再自己往采集 buffer 里画。
+BOOL S3PumpStreamFrameToVCam(void);
+
 /// 远程通道状态摘要，进日志用
 NSString *S3RemoteVideoStatus(void);

@@ -20,6 +20,7 @@
 #import "S3MjpegReader.h"
 #import "S3StreamReceiver.h"
 #import "S3Blit.h"
+#import "image_utils.h"
 #import "vcam_shared.h"
 #import <CoreImage/CoreImage.h>
 #import <Accelerate/Accelerate.h>
@@ -401,6 +402,42 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
 void S3NoteStillTarget(size_t width, size_t height) {
     sStillW = width;
     sStillH = height;
+}
+
+BOOL S3PumpStreamFrameToVCam(void) {
+    static BOOL sStarted = NO;
+    if (!sStarted) {
+        sStarted = YES;
+        [[S3StreamReceiver shared] start];
+    }
+
+    CVPixelBufferRef pb = [[S3StreamReceiver shared] copyLatestFrame];
+    if (!pb) {
+        static uint64_t sMiss = 0;
+        if ((++sMiss % 120) == 1) {
+            S3StreamReceiver *r = [S3StreamReceiver shared];
+            VCamSetRuntimeStatus(@"renderStat",
+                [NSString stringWithFormat:@"vcam-path no-frame polls=%llu conns=%lu decoded=%lu still=%zux%zu",
+                 (unsigned long long)sMiss, (unsigned long)r.connections,
+                 (unsigned long)r.frames, sStillW, sStillH]);
+        }
+        return NO;
+    }
+
+    size_t w = CVPixelBufferGetWidth(pb);
+    size_t h = CVPixelBufferGetHeight(pb);
+    sLastStreamFrameAt = CFAbsoluteTimeGetCurrent();
+    VCamSubmitVideoFrame(pb);
+    CVPixelBufferRelease(pb);
+
+    static uint64_t sFed = 0;
+    if ((++sFed % 30) == 1) {
+        int rot = ((int)[S3Config shared].rotationDeg % 360 + 360) % 360;
+        VCamSetRuntimeStatus(@"renderStat",
+            [NSString stringWithFormat:@"vcam-path src=%zux%zu fed=%llu rot=%d still=%zux%zu",
+             w, h, (unsigned long long)sFed, rot, sStillW, sStillH]);
+    }
+    return YES;
 }
 
 BOOL S3StreamHasFreshFrame(void) {

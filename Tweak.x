@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.10.7"
+#define S3CAM_BUILD_STAMP @"1.11.0"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -57,21 +57,14 @@
     @autoreleasepool {
         VCamNoteCameraFrame();
 
-        // 每帧只允许一个画手。
+        // 走 vcam 自己的合成器。
         //
-        // 顺序不能反：必须先让流画，它自己记录「这一帧取到了」；然后才用
-        // S3StreamHasFreshFrame() 判断这一帧归谁。上一版把判断放在前面，
-        // 结果是死锁 —— 流永远没机会被调用，活跃标志永远是假，永远不注入。
-        BOOL streamPainted = S3ApplyRemoteVideoIfNeeded(imageBuffer);
-        BOOL streamAlive = S3StreamHasFreshFrame();
-
-        if (!streamAlive) {
-            // 流没在出帧：整帧交回 vcam，照片/录像走它自己的替换。
-            drawReplacementOntoBuffer(imageBuffer);
-        } else if (!streamPainted) {
-            // 流活着但这一帧没画上（格式/尺寸异常）：保持原画面，绝不退回
-            // vcam —— 那又变成两种画面交替，也就是之前的三层叠加。
-        }
+        // VCam 1.1.0 的实时源和本地素材共用 VCamComposeFrame，所以预览、拍照、
+        // 录像三处是同一套几何（旋转/缩放/偏移都由 sRotation 那几个值决定）。
+        // 我们之前另写了一层直接画采集 buffer，绕开了这套几何 —— 同一个旋转值
+        // 在三条路上表现不一致，这就是「预览对、拍照歪、录像又歪」的来源。
+        S3PumpStreamFrameToVCam();
+        drawReplacementOntoBuffer(imageBuffer);
 
 #ifndef S3_TRICOLOR_OFF
         S3ApplyTriColorToBuffer(imageBuffer, sampleBuffer);
