@@ -43,12 +43,13 @@ NSString *S3ConfigPathValue(void) {
     self.streamURL  = d[@"StreamURL"] ?: @"";
     self.loopVideo  = d[@"Loop"]      ? [d[@"Loop"] boolValue]      : YES;
     self.mirror     = d[@"Mirror"]    ? [d[@"Mirror"] boolValue]    : NO;
-    self.rotationDeg = d[@"Rotation"] ? [d[@"Rotation"] doubleValue] : 0.0;
-
-    // 菜单里的旋转/镜像写的是 vcam 的 prefs，不是这个配置文件。
-    // 之前只读自己的文件，所以菜单怎么调都读不到，旋转永远按 0 处理。
-    id vcamRot = VCamCopySetting(VCamRotationKey);
-    if (vcamRot) self.rotationDeg = [vcamRot doubleValue];
+    // 注入侧的旋转只认我们自己的键。
+    //
+    // 之前这里优先读 vcam 的 VCamRotationKey —— 那个键是 vcam 合成照片/录像用的，
+    // 和我们的缩放器不是同一套坐标系；读它等于把别人的角度套到我们的 buffer 上，
+    // 结果就是「菜单调了，预览对了，拍照录像又歪了」。
+    // 现在彻底分开：StreamRotation 只影响我们注入的那一层。
+    self.rotationDeg = d[@"StreamRotation"] ? [d[@"StreamRotation"] doubleValue] : 0.0;
 
     self.triColor   = d[@"TriColor"]  ? [d[@"TriColor"] boolValue]  : YES;
 

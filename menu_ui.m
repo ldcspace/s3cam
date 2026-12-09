@@ -417,14 +417,15 @@ static UILabel *VCamMakeLabel(NSString *text, UIFont *font, UIColor *color) {
 // 注入侧读的是 S3 自己的 plist（com.lead.s3cam.plist 的 Rotation），
 // 所以这里直接改那份，改完立刻生效，不用重启相机。
 static NSInteger VCamCurrentRotation(void) {
-    // vcam 自己的 image_utils.m 也是按 VCamRotationKey 转画面的
-    // （`VCamCopySetting(VCamRotationKey)` → CGAffineTransformMakeRotation），
-    // 所以那个键才是真正生效的；S3 的 plist 只是注入侧的一份副本。
-    // 之前这里只读副本、按钮也只写副本，于是照片/录像那条路径完全不受控。
-    id live = VCamCopySetting(VCamRotationKey);
-    if (live) return ([live integerValue] % 360 + 360) % 360;
+    // 现在有两套角度，别混：
+    //   StreamRotation   我们注入的那一层（缩放器用的绝对角度）
+    //   VCamRotationKey  vcam 自己合成照片/录像用的
+    // 按钮两边一起写，但读数以 StreamRotation 为准，这样「按了几下」不会因为
+    // 另一个键被别处改过而跳变。
     NSString *path = S3ConfigPathValue();
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:path] ?: @{};
+    id stream = d[@"StreamRotation"];
+    if (stream) return ([stream integerValue] % 360 + 360) % 360;
     return ([d[@"Rotation"] integerValue] % 360 + 360) % 360;
 }
 
@@ -438,11 +439,10 @@ static NSInteger VCamCurrentRotation(void) {
 
     NSString *path = S3ConfigPathValue();
     NSMutableDictionary *d = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
-    d[@"Rotation"] = @(next);
+    d[@"StreamRotation"] = @(next);
     [d writeToFile:path atomically:YES];
 
-    // 同步给 vcam 自己。照片/录像那条替换路径读的是这个键，
-    // 只写 S3 的 plist 的话，按钮对它们完全无效。
+    // 同步给 vcam 自己，照片/录像那条替换路径读的是这个键。
     VCamSetSetting(VCamRotationKey, @(next));
 
     // 让 mediaserverd 重新读配置

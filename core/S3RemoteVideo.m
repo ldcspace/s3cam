@@ -462,17 +462,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             // yuvs，之前 `CVPixelBufferIsPlanar(dst)` 为假导致整帧被跳过，
             // 那一段时间显示的一直是原画面。
             //
-            // ── 旋转按「方向差」算，不按菜单里的绝对角度 ──
-            // 之前直接把菜单值当下发角度：预览是横向 buffer，转 90 看着正好；
-            // 一按快门、一进录像，同一个 90 落到竖着的 still / 视频 buffer 上，
-            // 输出就歪了 —— 用户看到的就是「预览对、拍照和录像转 90 度」。
-            // 现在只有「源是竖的、目标是横的」这类方向冲突才补一次 90 度。
+            // ── 旋转只认 StreamRotation，不再自动猜 ──
+            // 自动按方向判的那一版把 90 变成了 180 —— 说明「源和目标方向不同」
+            // 这个假设不成立：几个 buffer 的方向关系不是靠宽高能推出来的。
+            // 现在把它变成一个可以拨的绝对角度：0 就是「和预览一致」，
+            // 歪了就按菜单里的「旋转画面」+90 一下，面板上的 rot= 会跟着变。
             size_t sw = CVPixelBufferGetWidth(streamPB);
             size_t sh = CVPixelBufferGetHeight(streamPB);
-            BOOL srcPortrait = sh > sw;
-            BOOL dstPortrait = th > tw;
-            int rot = 0;
-            if (srcPortrait != dstPortrait) rot = srcPortrait ? 90 : 270;
+            int rot = ((int)[S3Config shared].rotationDeg % 360 + 360) % 360;
 
             sLastSrcW = sw;
             sLastSrcH = sh;
