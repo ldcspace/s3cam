@@ -33,9 +33,11 @@ typedef struct {
 } S3Target;
 
 typedef struct {
-    size_t ew, eh, w, h, x, y;
+    size_t ew, eh, w, h;
+    __int128 offX, offY;
+    size_t left, top, right, bottom; // 裁剪后的目标绝对坐标（右、下边界不含）
     bool swap, flipU, flipV;
-} S3Fit;
+} S3Geometry;
 
 static size_t S3Min(size_t a, size_t b) { return a < b ? a : b; }
 static size_t S3CeilHalf(size_t x) { return x / 2 + x % 2; }
@@ -73,27 +75,45 @@ static void S3PadPacked(S3Plane p, uint8_t y, uint8_t uv) {
     }
 }
 
-static S3Fit S3GetFit(size_t sw, size_t sh, size_t dw, size_t dh, int rotation) {
-    S3Fit f;
+static bool S3GetGeometry(size_t sw, size_t sh, size_t dw, size_t dh,
+                          int rotation, bool fill, S3Geometry *geometry) {
+    S3Geometry f;
     f.swap = rotation == 90 || rotation == 270;
     f.flipU = rotation == 90 || rotation == 180;
     f.flipV = rotation == 180 || rotation == 270;
     f.ew = f.swap ? sh : sw;
     f.eh = f.swap ? sw : sh;
-    // 用整数分数求 min(dw/ew, dh/eh, 1)，避免乘积溢出或浮点舍入少一列。
-    if (f.ew <= dw && f.eh <= dh) {
-        f.w = f.ew;
-        f.h = f.eh;
-    } else if ((__uint128_t)dw * f.eh <= (__uint128_t)dh * f.ew) {
-        f.w = dw;
-        f.h = (size_t)((__uint128_t)f.eh * dw / f.ew);
+
+    // 用整数分数比较缩放比；fit 沿用向下取整，fill 四舍五入。
+    __uint128_t w, h;
+    if (!fill && f.ew <= dw && f.eh <= dh) {
+        w = f.ew;
+        h = f.eh;
     } else {
-        f.w = (size_t)((__uint128_t)f.ew * dh / f.eh);
-        f.h = dh;
+        __uint128_t byW = (__uint128_t)dw * f.eh;
+        __uint128_t byH = (__uint128_t)dh * f.ew;
+        if (fill ? byW >= byH : byW <= byH) {
+            w = dw;
+            h = (byW + (fill ? f.ew / 2 : 0)) / f.ew;
+        } else {
+            w = (byH + (fill ? f.eh / 2 : 0)) / f.eh;
+            h = dh;
+        }
     }
-    f.x = (dw - f.w) / 2;
-    f.y = (dh - f.h) / 2;
-    return f;
+    if (w > SIZE_MAX || h > SIZE_MAX) return false;
+    f.w = (size_t)w;
+    f.h = (size_t)h;
+
+    // 先用有符号坐标居中，再裁到目标内；奇数差按 C 整数除法向零取整。
+    f.offX = ((__int128)dw - f.w) / 2;
+    f.offY = ((__int128)dh - f.h) / 2;
+    f.left = f.offX > 0 ? (size_t)f.offX : 0;
+    f.top = f.offY > 0 ? (size_t)f.offY : 0;
+    __int128 right = f.offX + f.w, bottom = f.offY + f.h;
+    f.right = right < dw ? (size_t)right : dw;
+    f.bottom = bottom < dh ? (size_t)bottom : dh;
+    *geometry = f;
+    return true;
 }
 
 static size_t S3Nearest(size_t i, size_t sourceLength, size_t destLength, bool flip) {
@@ -103,15 +123,14 @@ static size_t S3Nearest(size_t i, size_t sourceLength, size_t destLength, bool f
     return flip ? sourceLength - 1 - n : n;
 }
 
-static void S3WriteTile(S3Plane sy, S3Plane suv, S3Target d, S3Fit f,
-                        size_t x0, size_t count, const uint32_t *map,
+static void S3WriteTile(S3Plane sy, S3Plane suv, S3Target d, S3Geometry f,
+                        size_t begin, size_t end, const uint32_t *map,
                         const size_t *tile) {
-    size_t begin = f.x + x0, end = begin + count;
-    size_t yEnd = S3Min(f.y + f.h, d.y.height);
+    size_t yEnd = S3Min(f.bottom, d.y.height);
     size_t yXEnd = S3Min(end, d.y.width);
     if (begin < yXEnd) {
-        for (size_t y = f.y; y < yEnd; ++y) {
-            size_t v = S3Nearest(y - f.y, f.eh, f.h, f.flipV);
+        for (size_t y = f.top; y < yEnd; ++y) {
+            size_t v = S3Nearest((size_t)((__int128)y - f.offY), f.eh, f.h, f.flipV);
             uint8_t *row = d.y.data + y * d.y.stride;
             for (size_t x = begin; x < yXEnd; ++x) {
                 size_t u = map ? map[x - begin] : tile[x - begin];
@@ -131,11 +150,10 @@ static void S3WriteTile(S3Plane sy, S3Plane suv, S3Target d, S3Fit f,
     size_t cx0 = S3CeilHalf(begin), cx1 = S3Min(S3CeilHalf(end), d.uv.width);
     if (cx0 >= cx1) return;
     size_t period = d.uvRowPeriod;
-    size_t cy0 = period == 2 ? S3CeilHalf(f.y) : f.y;
-    size_t yLimit = f.y + f.h;
-    size_t cy1 = S3Min(period == 2 ? S3CeilHalf(yLimit) : yLimit, d.uv.height);
+    size_t cy0 = period == 2 ? S3CeilHalf(f.top) : f.top;
+    size_t cy1 = S3Min(period == 2 ? S3CeilHalf(f.bottom) : f.bottom, d.uv.height);
     for (size_t cy = cy0; cy < cy1; ++cy) {
-        size_t v = S3Nearest(cy * period - f.y, f.eh, f.h, f.flipV);
+        size_t v = S3Nearest((size_t)((__int128)cy * period - f.offY), f.eh, f.h, f.flipV);
         uint8_t *row = d.uv.data + cy * d.uv.stride;
         for (size_t cx = cx0; cx < cx1; ++cx) {
             size_t i = 2 * cx - begin;
@@ -152,8 +170,8 @@ static void S3WriteTile(S3Plane sy, S3Plane suv, S3Target d, S3Fit f,
     }
 }
 
-bool S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst,
-                 int rotationDeg, uint8_t padY, uint8_t padUV) {
+static bool S3BlitFrameImpl(CVPixelBufferRef src, CVPixelBufferRef dst,
+                            int rotationDeg, uint8_t padY, uint8_t padUV, bool fill) {
     if (!src || !dst) return false;
     if (rotationDeg != 0 && rotationDeg != 90 && rotationDeg != 180 && rotationDeg != 270) {
         return false; // 调用方违反角度前置条件
@@ -168,6 +186,8 @@ bool S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst,
     size_t sw = CVPixelBufferGetWidth(src), sh = CVPixelBufferGetHeight(src);
     size_t dw = CVPixelBufferGetWidth(dst), dh = CVPixelBufferGetHeight(dst);
     if (sw < 2 || sh < 2 || dw < 2 || dh < 2) return false;
+    S3Geometry f;
+    if (!S3GetGeometry(sw, sh, dw, dh, rotationDeg, fill, &f)) return false;
 
     CVPixelBufferLockFlags readOnly = kCVPixelBufferLock_ReadOnly;
     if (CVPixelBufferLockBaseAddress(src, readOnly) != kCVReturnSuccess) return false;
@@ -191,26 +211,28 @@ bool S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst,
         S3PadPacked(d.y, padY, padUV);
     }
 
-    S3Fit f = S3GetFit(sw, sh, dw, dh, rotationDeg);
-    // 极窄图的短边向下取整后可能为 0；没有可采样像素，保留整块 pad。
-    if (f.w != 0 && f.h != 0) {
+    // fit 的短边可能向下取整为 0；没有可采样像素时保留整块 pad。
+    if (f.left < f.right && f.top < f.bottom) {
         S3Plane sy = S3GetPlane(src, 0, 1), suv = S3GetPlane(src, 1, 2);
         enum { tileWidth = 256 };
+        size_t width = f.right - f.left; // 只映射可见列，不分配被裁掉的列
         uint32_t *columns = NULL;
-        if (f.w > tileWidth && f.ew - 1 <= UINT32_MAX && f.w <= SIZE_MAX / sizeof(*columns)) {
-            columns = malloc(f.w * sizeof(*columns));
+        if (width > tileWidth && f.ew - 1 <= UINT32_MAX && width <= SIZE_MAX / sizeof(*columns)) {
+            columns = malloc(width * sizeof(*columns));
         }
         // 分配失败时改用栈上的分块列映射，不增加 API 的失败条件。
         size_t tile[tileWidth];
-        for (size_t x0 = 0; x0 < f.w;) {
-            size_t count = columns ? f.w : S3Min(f.w - x0, tileWidth);
+        for (size_t begin = f.left; begin < f.right;) {
+            size_t count = columns ? width : S3Min(f.right - begin, tileWidth);
+            size_t x0 = (size_t)((__int128)begin - f.offX);
             for (size_t i = 0; i < count; ++i) {
                 size_t u = S3Nearest(x0 + i, f.ew, f.w, f.flipU);
                 if (columns) columns[i] = (uint32_t)u;
                 else tile[i] = u;
             }
-            S3WriteTile(sy, suv, d, f, x0, count, columns, tile);
-            x0 += count;
+            size_t end = begin + count;
+            S3WriteTile(sy, suv, d, f, begin, end, columns, tile);
+            begin = end;
         }
         free(columns);
     }
@@ -218,4 +240,14 @@ bool S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst,
     CVPixelBufferUnlockBaseAddress(dst, 0);
     CVPixelBufferUnlockBaseAddress(src, readOnly);
     return true;
+}
+
+bool S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst,
+                 int rotationDeg, uint8_t padY, uint8_t padUV) {
+    return S3BlitFrameImpl(src, dst, rotationDeg, padY, padUV, false);
+}
+
+bool S3BlitFrameFill(CVPixelBufferRef src, CVPixelBufferRef dst,
+                     int rotationDeg, uint8_t padY, uint8_t padUV) {
+    return S3BlitFrameImpl(src, dst, rotationDeg, padY, padUV, true);
 }

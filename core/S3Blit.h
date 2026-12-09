@@ -12,4 +12,10 @@
 bool S3BlitFrame(CVPixelBufferRef src, CVPixelBufferRef dst,
                  int rotationDeg, uint8_t padY, uint8_t padUV);
 
+/// 等比缩放到铺满 dst：缩放比取 max(dstW/ew, dstH/eh)，允许放大。
+/// 超出部分居中裁掉。仍然先整块填 pad 再写图像。
+/// 角度与缓冲区前置条件同 S3BlitFrame；输出尺寸无法用 size_t 表示时返回 false。
+bool S3BlitFrameFill(CVPixelBufferRef src, CVPixelBufferRef dst,
+                     int rotationDeg, uint8_t padY, uint8_t padUV);
+
 #endif

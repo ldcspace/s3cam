@@ -478,7 +478,14 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             OSType dstFmt = CVPixelBufferGetPixelFormatType(pb);
             uint8_t padY  = (dstFmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) ? 16 : 0;
             uint8_t padUV = 128;
-            painted = S3BlitFrame(streamPB, pb, rot, padY, padUV) ? YES : NO;
+
+            // 目标很大（still 拍照缓冲 12MP 那种）就用铺满裁切：
+            // 1080 宽的流「装进」12MP 只占一小块，四周全黑——用户看到的就是
+            // 「拍照时缩小很多」。预览/录像的目标尺寸和流接近，装进去正好，
+            // 所以那边仍然用 fit，不放大也不裁。
+            BOOL bigDst = (tw * th) > (4u * 1024u * 1024u);
+            painted = (bigDst ? S3BlitFrameFill(streamPB, pb, rot, padY, padUV)
+                              : S3BlitFrame(streamPB, pb, rot, padY, padUV)) ? YES : NO;
             if (painted) sBlitScale++; else sBlitSkip++;
         } else {
             sBlitSkip++;
