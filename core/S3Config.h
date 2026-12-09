@@ -20,7 +20,8 @@ FOUNDATION_EXPORT NSString *S3ConfigPathValue(void);
 @property (nonatomic, copy)   NSString *streamURL;
 @property (nonatomic, assign) BOOL loopVideo;
 @property (nonatomic, assign) BOOL mirror;
-@property (nonatomic, assign) CGFloat rotationDeg;   // 0 / 90 / 180 / 270
+@property (nonatomic, assign) CGFloat rotationDeg;       // 预览角度 0/90/180/270
+@property (nonatomic, assign) CGFloat stillRotationDeg;  // 拍照角度 0/90/180/270（与预览相互独立）
 
 @property (nonatomic, assign) BOOL triColor;         // 三色应答总开关
 @property (nonatomic, assign) S3RenderParams params;

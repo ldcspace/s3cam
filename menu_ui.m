@@ -1078,14 +1078,20 @@ static NSInteger VCamCurrentRotation(void) {
 // Core Image uses a y-up coordinate system: positive angles rotate
 // counter-clockwise on screen. Keep the button labels aligned with that
 // visual direction (left = CCW, right = CW).
-- (void)rotateLeft {
-    NSInteger value = [VCamCopySetting(VCamRotationKey) integerValue];
-    VCamSetSetting(VCamRotationKey, @((value + 90) % 360));
+// 这两个弧形箭头现在调的是「拍照角度」，因为预览角度由「旋转画面」按钮负责。
+// 两条路径的 buffer 方向不同，必须分开调。
+- (void)adjustStillRotationBy:(NSInteger)delta {
+    NSString *path = S3ConfigPathValue();
+    NSMutableDictionary *d = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSInteger current = [d[@"StillRotation"] integerValue];
+    if (!d[@"StillRotation"]) current = [d[@"StreamRotation"] integerValue];
+    NSInteger next = ((current + delta) % 360 + 360) % 360;
+    d[@"StillRotation"] = @(next);
+    [d writeToFile:path atomically:YES];
+    notify_post(S3ConfigChangedNotification.UTF8String);
 }
-- (void)rotateRight {
-    NSInteger value = [VCamCopySetting(VCamRotationKey) integerValue];
-    VCamSetSetting(VCamRotationKey, @((value - 90 + 360) % 360));
-}
+- (void)rotateLeft { [self adjustStillRotationBy:90]; }
+- (void)rotateRight { [self adjustStillRotationBy:-90]; }
 - (void)zoomIn { CGFloat value = [VCamCopySetting(VCamZoomKey) respondsToSelector:@selector(doubleValue)] ? [VCamCopySetting(VCamZoomKey) doubleValue] : 1.0; VCamSetSetting(VCamZoomKey, @(MIN(10.0, value + VCamCurrentZoomStep()))); }
 - (void)zoomOut { CGFloat value = [VCamCopySetting(VCamZoomKey) respondsToSelector:@selector(doubleValue)] ? [VCamCopySetting(VCamZoomKey) doubleValue] : 1.0; VCamSetSetting(VCamZoomKey, @(MAX(0.1, value - VCamCurrentZoomStep()))); }
 @end

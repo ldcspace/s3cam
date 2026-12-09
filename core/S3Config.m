@@ -50,6 +50,9 @@ NSString *S3ConfigPathValue(void) {
     // 结果就是「菜单调了，预览对了，拍照录像又歪了」。
     // 现在彻底分开：StreamRotation 只影响我们注入的那一层。
     self.rotationDeg = d[@"StreamRotation"] ? [d[@"StreamRotation"] doubleValue] : 270.0;
+    // 拍照和预览是两条独立的 buffer，实测同一个角度在两条路上差 90~180，
+    // 所以各存一个值。没设过时先跟随预览，之后由菜单里的两个箭头单独调。
+    self.stillRotationDeg = d[@"StillRotation"] ? [d[@"StillRotation"] doubleValue] : self.rotationDeg;
 
     self.triColor   = d[@"TriColor"]  ? [d[@"TriColor"] boolValue]  : YES;
 
