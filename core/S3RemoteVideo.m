@@ -402,9 +402,12 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
 /// 流是否还在出新帧。Tweak.x 用它决定这一帧归谁画。
 /// 判据是「最近 500ms 内取到过流帧」，而不是「这一帧画上没有」——
 /// 后者会让缩放失败的那些帧退回 vcam，相邻帧交替，看起来就是叠加。
+static BOOL sNextPaintIsStill = NO;
+
 void S3NoteStillTarget(size_t width, size_t height) {
     sStillW = width;
     sStillH = height;
+    sNextPaintIsStill = YES;
 }
 
 BOOL S3PumpStreamFrameToVCam(void) {
@@ -515,7 +518,10 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             // 歪了就按菜单里的「旋转画面」+90 一下，面板上的 rot= 会跟着变。
             size_t sw = CVPixelBufferGetWidth(streamPB);
             size_t sh = CVPixelBufferGetHeight(streamPB);
-            int rot = ((int)[S3Config shared].rotationDeg % 360 + 360) % 360;
+            // 拍照沿用基础角度；预览额外旋转 180°，补偿两条路径的方向差。
+            int base = ((int)[S3Config shared].rotationDeg % 360 + 360) % 360;
+            int rot = sNextPaintIsStill ? base : (base + 180) % 360;
+            sNextPaintIsStill = NO;
 
             sLastSrcW = sw;
             sLastSrcH = sh;
@@ -580,6 +586,8 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         }
         return YES;
     } else {
+        // 没有流帧：清掉拍照标记，免得它留到下一帧预览上把角度带歪。
+        sNextPaintIsStill = NO;
         // 没有流帧也要报数。否则面板上「注入计数：未调用」分不清是
         // 流没起来、还是这个函数根本没被调用 —— 上一轮就卡在这个歧义上：
         // 视频流已经 dec=953 err=0，注入计数却还是「未调用」。
