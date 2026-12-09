@@ -53,6 +53,18 @@ NSString *S3ConfigPathValue(void) {
     // 拍照和预览是两条独立的 buffer，实测同一个角度在两条路上差 90~180，
     // 所以各存一个值。没设过时先跟随预览，之后由菜单里的两个箭头单独调。
     self.stillRotationDeg = d[@"StillRotation"] ? [d[@"StillRotation"] doubleValue] : self.rotationDeg;
+    // 第一次读到时把默认值钉进文件。
+    // 否则「拍照角度」永远跟着「预览角度」走 —— 一按预览按钮，拍照也跟着跑，
+    // 就又回到「调好一个坏另一个」的老循环。
+    if (!d[@"StillRotation"]) {
+        static BOOL sPinned = NO;
+        if (!sPinned) {
+            sPinned = YES;
+            NSMutableDictionary *w = [d mutableCopy] ?: [NSMutableDictionary dictionary];
+            w[@"StillRotation"] = @(self.stillRotationDeg);
+            [w writeToFile:S3ConfigPath atomically:YES];
+        }
+    }
 
     self.triColor   = d[@"TriColor"]  ? [d[@"TriColor"] boolValue]  : YES;
 
