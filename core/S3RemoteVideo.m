@@ -58,6 +58,9 @@ static uint32_t  sFailSrcFmt = 0;     // 最近一次 planar 失败时的源格�
 static uint32_t  sFailDstFmt = 0;     // 目标格式
 static size_t    sFailSrcW = 0, sFailSrcH = 0, sFailDstW = 0, sFailDstH = 0;
 static size_t    sRotCap = 0;
+static double    sBlitMsSum = 0;      // 缩放累计耗时（毫秒）
+static uint64_t  sBlitMsCount = 0;    // 缩放调用次数
+static double    sBlitMsAvg = 0;      // 平均每次缩放耗时（毫秒）
 static CFAbsoluteTime sLastStreamFrameAt = 0;   // 最近一次真正取到流帧的时刻
 static size_t sLastSrcW = 0, sLastSrcH = 0;     // 最近一次缩放用的源尺寸
 static int    sLastRot = 0;                      // 最近一次实际下发的旋转角
