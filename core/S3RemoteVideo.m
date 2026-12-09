@@ -518,13 +518,16 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
             // 歪了就按菜单里的「旋转画面」+90 一下，面板上的 rot= 会跟着变。
             size_t sw = CVPixelBufferGetWidth(streamPB);
             size_t sh = CVPixelBufferGetHeight(streamPB);
-            // 预览和拍照各用一个独立角度。靠固定偏移补偿已经证伪三次：
-            // 同一个值在两条 buffer 上表现的差值不是常数。
-            // 菜单里「旋转画面」调预览，两个弧形箭头调拍照。
-            S3Config *cfg = [S3Config shared];
-            int rot = sNextPaintIsStill
-                ? (((int)cfg.stillRotationDeg % 360 + 360) % 360)
-                : (((int)cfg.rotationDeg % 360 + 360) % 360);
+            // 角度由「方向类」决定，不再用固定值。
+            //
+            // 两组实测：
+            //   dst=2304x1296（横）+ rot=270 → 拍照/录像正确
+            //   dst=750x1334（竖） + rot=270 → 左旋 90、被放大
+            // 合起来就是：源和目标方向不同才需要转 270，同向就不转。
+            // 这条规则同时管预览、拍照、录像，不再分两套值。
+            BOOL srcPortrait = sh > sw;
+            BOOL dstPortrait = th > tw;
+            int rot = (srcPortrait == dstPortrait) ? 0 : 270;
             sNextPaintIsStill = NO;
 
             sLastSrcW = sw;
