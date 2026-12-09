@@ -60,6 +60,7 @@ static size_t    sRotCap = 0;
 static CFAbsoluteTime sLastStreamFrameAt = 0;   // 最近一次真正取到流帧的时刻
 static size_t sLastSrcW = 0, sLastSrcH = 0;     // 最近一次缩放用的源尺寸
 static int    sLastRot = 0;                      // 最近一次实际下发的旋转角
+static size_t sStillW = 0, sStillH = 0;         // still 拍照目标尺寸
 
 // 前置声明：S3ScalePlanes 在文件前半段，S3PadPlanes 定义在后半段。
 static void S3PadPlanes(CVPixelBufferRef dst);
@@ -397,6 +398,11 @@ static BOOL S3ScalePlanes(CVPixelBufferRef src, CVPixelBufferRef dst, int rotati
 /// 流是否还在出新帧。Tweak.x 用它决定这一帧归谁画。
 /// 判据是「最近 500ms 内取到过流帧」，而不是「这一帧画上没有」——
 /// 后者会让缩放失败的那些帧退回 vcam，相邻帧交替，看起来就是叠加。
+void S3NoteStillTarget(size_t width, size_t height) {
+    sStillW = width;
+    sStillH = height;
+}
+
 BOOL S3StreamHasFreshFrame(void) {
     if (sLastStreamFrameAt <= 0) return NO;
     return (CFAbsoluteTimeGetCurrent() - sLastStreamFrameAt) < 0.5;
@@ -492,45 +498,39 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
         }
         CVPixelBufferRelease(streamPB);
 
-        // 不管画成没画成都要报数。之前只在成功时写 status，
-        // 尺寸不匹配的那些帧连 skip 都看不见，面板一直显示「未调用」，
-        // 完全判断不出是没流、还是流来了但尺寸对不上。
+        // 一次写全。
+        // 之前这里写两次 renderStat：先写 in=/src=/rot=，紧接着被
+        // applied=... 第二次覆盖 —— 面板上永远看不到实际角度和尺寸，
+        // 调旋转等于瞎调。现在只写一次，几何和计数在同一行里。
         static NSUInteger sReportTick = 0;
         if ((++sReportTick % 30) == 1) {
             VCamSetRuntimeStatus(@"renderStat",
-                [NSString stringWithFormat:@"in=%zux%zu src=%zux%zu rot=%d applied=%llu copy=%llu scale=%llu skip=%llu",
-                 tw, th, sLastSrcW, sLastSrcH, sLastRot,
-                 (unsigned long long)sApplied,
-                 (unsigned long long)sBlitCopy, (unsigned long long)sBlitScale,
-                 (unsigned long long)sBlitSkip]);
-        }
-
-        if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换
-        sApplied++;
-        if ((sApplied % 30) == 1) {
-            VCamSetRuntimeStatus(@"renderStat",
                 [NSString stringWithFormat:
-                 @"applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu fail[planar=%llu planes=%llu size=%llu locksrc=%llu lockdst=%llu alloc=%llu]",
+                 @"dst=%zux%zu src=%zux%zu rot=%d applied=%llu copy=%llu scale=%llu skip=%llu bf=%llu fail[planar=%llu planes=%llu size=%llu locksrc=%llu lockdst=%llu alloc=%llu]",
+                 tw, th, sLastSrcW, sLastSrcH, sLastRot,
                  (unsigned long long)sApplied, (unsigned long long)sBlitCopy,
                  (unsigned long long)sBlitScale, (unsigned long long)sBlitSkip,
                  (unsigned long long)sBlitFail,
                  (unsigned long long)sFailWhy[0], (unsigned long long)sFailWhy[1],
                  (unsigned long long)sFailWhy[2], (unsigned long long)sFailWhy[3],
-                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5]]);
-            if (sFailWhy[0] > 0) {
-                VCamSetRuntimeStatus(@"renderFmt",
-                    [NSString stringWithFormat:@"src=%c%c%c%c %zux%zu  dst=%c%c%c%c %zux%zu",
-                     (char)(sFailSrcFmt >> 24), (char)(sFailSrcFmt >> 16),
-                     (char)(sFailSrcFmt >> 8), (char)sFailSrcFmt, sFailSrcW, sFailSrcH,
-                     (char)(sFailDstFmt >> 24), (char)(sFailDstFmt >> 16),
-                     (char)(sFailDstFmt >> 8), (char)sFailDstFmt, sFailDstW, sFailDstH]);
-            }
+                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5]));
+        }
+
+        if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换
+        sApplied++;
+        if ((sApplied % 90) == 1 && sFailWhy[0] > 0) {
+            VCamSetRuntimeStatus(@"renderFmt",
+                [NSString stringWithFormat:@"src=%c%c%c%c %zux%zu  dst=%c%c%c%c %zux%zu",
+                 (char)(sFailSrcFmt >> 24), (char)(sFailSrcFmt >> 16),
+                 (char)(sFailSrcFmt >> 8), (char)sFailSrcFmt, sFailSrcW, sFailSrcH,
+                 (char)(sFailDstFmt >> 24), (char)(sFailDstFmt >> 16),
+                 (char)(sFailDstFmt >> 8), (char)sFailDstFmt, sFailDstW, sFailDstH]);
         }
         if ((sApplied % 90) == 1) {
             S3StreamReceiver *r = [S3StreamReceiver shared];
             VCamSetRuntimeStatus(@"remoteVideo",
-                [NSString stringWithFormat:@"src=stream frames=%lu %@",
-                 (unsigned long)r.frames, r.diagnostic]);
+                [NSString stringWithFormat:@"src=stream frames=%lu still=%zux%zu %@",
+                 (unsigned long)r.frames, sStillW, sStillH, r.diagnostic]);
         }
         return YES;
     } else {

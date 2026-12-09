@@ -20,5 +20,9 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb);
 /// 否则缩放失败的那些帧会退回 vcam，造成相邻帧交替叠加。
 BOOL S3StreamHasFreshFrame(void);
 
+/// 记录 still 拍照目标缓冲的尺寸，供面板显示。
+/// 拍照每次只来一帧，走不到「每 30 帧报一次」的通道，所以单独记。
+void S3NoteStillTarget(size_t width, size_t height);
+
 /// 远程通道状态摘要，进日志用
 NSString *S3RemoteVideoStatus(void);

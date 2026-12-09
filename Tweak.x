@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.10.6"
+#define S3CAM_BUILD_STAMP @"1.10.7"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -100,6 +100,12 @@
 
 - (void)sourceNodeWillEmitStillImageSampleBuffer:(CMSampleBufferRef)sampleBuffer {
     CVImageBufferRef image = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (image) {
+        // 拍照每次只来一帧，走不到「每 30 帧报一次」的通道，
+        // 所以把目标尺寸单独记下来，面板的「渲染」那行能看到 still=
+        S3NoteStillTarget(CVPixelBufferGetWidth((CVPixelBufferRef)image),
+                          CVPixelBufferGetHeight((CVPixelBufferRef)image));
+    }
     if (image && S3StreamHasFreshFrame()) {
         S3ApplyRemoteVideoIfNeeded((CVPixelBufferRef)image);
         VCamSetRuntimeStatus(@"stillHook", @"painted");
