@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.12.1"
+#define S3CAM_BUILD_STAMP @"1.12.2"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -64,9 +64,10 @@
         // 我们之前另写了一层直接画采集 buffer，绕开了这套几何 —— 同一个旋转值
         // 在三条路上表现不一致，这就是「预览对、拍照歪、录像又歪」的来源。
         // 视频走 CPU 缩放，避免 CoreImage 逐帧处理拖垮采集；静态照片仍由 vcam 合成。
-        if (S3StreamHasFreshFrame())
-            S3ApplyRemoteVideoIfNeeded(imageBuffer);
-        else
+        // 必须先调用再判断：取帧成功才会更新「流活跃」的时间戳，
+        // 把它放在调用前面当条件，就永远为假，视频函数永远不会被调用。
+        BOOL painted = S3ApplyRemoteVideoIfNeeded(imageBuffer);
+        if (!painted && !S3StreamHasFreshFrame())
             drawReplacementOntoBuffer(imageBuffer);
 
 #ifndef S3_TRICOLOR_OFF
