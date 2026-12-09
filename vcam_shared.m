@@ -15,6 +15,19 @@ NSString * const VCamZoomKey = @"Zoom";
 NSString * const VCamVideoPausedKey = @"VideoPaused";
 NSString * const VCamRuntimeVersion = @"1.9.5+s3cam";
 
+// 版本号一直是硬编码常量，从 1.9.5 之后就没跟着构建走，于是面板永远显示
+// 1.9.5+s3cam —— 装没装新版根本看不出来（我们自己也被它误导过一轮）。
+// 这里开一个覆盖口子，由 daemon 的 ctor 用构建宏写入真实版本。
+static NSString *sRuntimeVersionOverride = nil;
+
+void VCamSetRuntimeVersionOverride(NSString *version) {
+    sRuntimeVersionOverride = [version copy];
+}
+
+static NSString *VCamEffectiveRuntimeVersion(void) {
+    return sRuntimeVersionOverride ?: VCamRuntimeVersion;
+}
+
 static NSString *VCamPreferencesDirectory(void) {
     // Keep persistent preferences outside /tmp; only the selected media is temporary.
     return @"/var/mobile/Media/VCam";
@@ -333,7 +346,7 @@ NSDictionary *VCamCopyRuntimeStatus(void) {
         status[@"heartbeatTimestamp"] = @(heartbeat);
         status[@"heartbeatAgeSeconds"] = heartbeat > 0 && now >= heartbeat ? @(now - heartbeat) : @(-1);
         if (heartbeatCurrent && ![status[@"runtimeVersion"] isKindOfClass:NSString.class]) {
-            status[@"runtimeVersion"] = VCamRuntimeVersion;
+            status[@"runtimeVersion"] = VCamEffectiveRuntimeVersion();
             status[@"daemonPID"] = @0; // heartbeat proves the injected runtime is alive; PID may be sandbox-hidden.
         }
         daemonStatuses[processName] = [status copy];
@@ -375,7 +388,7 @@ void VCamSetRuntimeStatus(NSString *key, id value) {
 void VCamResetRuntimeStatus(void) {
     NSString *processName = VCamCurrentDaemonName();
     NSDictionary *initial = @{
-        @"runtimeVersion": VCamRuntimeVersion,
+        @"runtimeVersion": VCamEffectiveRuntimeVersion(),
         @"daemonLoaded": @YES,
         @"daemonLoadedAt": [NSDate date],
         @"daemonProcess": processName,

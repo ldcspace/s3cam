@@ -13,6 +13,8 @@ FOUNDATION_EXPORT NSString * const VCamRotationKey;
 FOUNDATION_EXPORT NSString * const VCamZoomKey;
 FOUNDATION_EXPORT NSString * const VCamVideoPausedKey;
 FOUNDATION_EXPORT NSString * const VCamRuntimeVersion;
+/// 覆盖面板显示的运行时版本。ctor 用构建宏写入，避免版本号又变成写死的常量。
+FOUNDATION_EXPORT void VCamSetRuntimeVersionOverride(NSString *version);
 
 FOUNDATION_EXPORT id _Nullable VCamCopySetting(NSString *key);
 FOUNDATION_EXPORT void VCamSetSetting(NSString *key, id _Nullable value);

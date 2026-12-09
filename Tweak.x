@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.10.5"
+#define S3CAM_BUILD_STAMP @"1.10.6"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -182,6 +182,9 @@ static void VCamTryInstallCaptureHook(void) {
 %ctor {
     @autoreleasepool {
         NSLog(@"[S3Cam] daemon loaded build=%@ pid=%d", S3CAM_BUILD_STAMP, getpid());
+        // 面板上的版本号必须跟构建走。以前它是 vcam_shared 里的常量，
+        // 停在 1.9.5+s3cam 再没动过，导致装没装新版完全看不出来。
+        VCamSetRuntimeVersionOverride([NSString stringWithFormat:@"%@+s3cam", S3CAM_BUILD_STAMP]);
         VCamResetRuntimeStatus();
         VCamStartReplacementMedia();
 
