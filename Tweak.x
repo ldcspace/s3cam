@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.10.1"
+#define S3CAM_BUILD_STAMP @"1.10.2"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif
@@ -8,6 +8,8 @@
 #import "core/S3StreamReceiver.h"
 #import "vcam_shared.h"
 #import <objc/runtime.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
 #include <unistd.h>
 #import <dlfcn.h>
 #import <dispatch/dispatch.h>
@@ -80,6 +82,35 @@
 }
 
 %end
+
+// 拍照不经过 BWNodeOutput —— 这是从 VCam 1.1.0 的逆向结果里拿到的关键事实：
+//
+//   预览 / 录像   BWFigVideoCaptureStream
+//                 -sourceNodeWillEmitVideoSampleBuffer:drivesCameraControls:deliversStills:
+//   拍照          BWFigVideoCaptureStream
+//                 -sourceNodeWillEmitStillImageSampleBuffer:
+//
+// 两条都在 CMCapture 内部，`BWNodeOutput -emitSampleBuffer:` 只看得见前者。
+// 所以之前预览和录像都被替换了，照片却永远是原相机直出——不是画错了，是
+// 那条回调我们根本没挂上。
+//
+// 这里补上 still 那条：拿到 still buffer 的 CVPixelBuffer，把最新流帧原地
+// 画进去，再调原函数。PTS、尺寸、像素格式全保持原样。
+%hook BWFigVideoCaptureStream
+
+- (void)sourceNodeWillEmitStillImageSampleBuffer:(CMSampleBufferRef)sampleBuffer {
+    CVImageBufferRef image = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (image && S3StreamHasFreshFrame()) {
+        S3ApplyRemoteVideoIfNeeded((CVPixelBufferRef)image);
+        VCamSetRuntimeStatus(@"stillHook", @"painted");
+    } else {
+        VCamSetRuntimeStatus(@"stillHook", @"no-stream");
+    }
+    %orig(sampleBuffer);
+}
+
+%end
+
 %end
 
 static void *sCMCaptureHandle = NULL;
@@ -108,7 +139,22 @@ static void VCamTryInstallCaptureHook(void) {
         VCamSetRuntimeStatus(@"hookState", @"installed");
         VCamSetRuntimeStatus(@"hookInstalledAt", [NSDate date]);
         VCamSetRuntimeStatus(@"hookAttempts", @(sVCamHookAttempts));
-        NSLog(@"[VCam] installed BWNodeOutput emitSampleBuffer: hook from CMCapture");
+
+        // 拍照那条是独立回调。它必须和 emitSampleBuffer: 一起装上，
+        // 否则照片还是原相机直出。这里把结果写进 hookDetail，
+        // 菜单里能直接看出 still 钩子到底有没有挂上。
+        Class figStream = objc_getClass("BWFigVideoCaptureStream");
+        SEL stillSel = sel_registerName("sourceNodeWillEmitStillImageSampleBuffer:");
+        BOOL stillReady = (figStream && class_getInstanceMethod(figStream, stillSel));
+        VCamSetRuntimeStatus(@"stillHookState", stillReady ? @"installed" : @"missing");
+        if (!stillReady) {
+            VCamSetRuntimeStatus(@"hookDetail",
+                figStream ? @"BWFigVideoCaptureStream without the still selector"
+                          : @"BWFigVideoCaptureStream not registered");
+        }
+
+        NSLog(@"[VCam] installed BWNodeOutput emitSampleBuffer: hook from CMCapture (still=%@)",
+              stillReady ? @"yes" : @"no");
         return;
     }
 
