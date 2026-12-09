@@ -1,6 +1,6 @@
 #import "image_utils.h"
 
-#define S3CAM_BUILD_STAMP @"1.11.0"
+#define S3CAM_BUILD_STAMP @"1.11.1"
 #ifndef S3_TRICOLOR_OFF
 #import "core/S3TriColor.h"
 #endif

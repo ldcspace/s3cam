@@ -719,7 +719,7 @@ void drawReplacementOntoBuffer(CVPixelBufferRef targetBuffer) {
     NSUInteger revision = 0;
 
     @synchronized (sLock) {
-        if (!sEnabled || sCurrentMode == VCamModeNone || !sRenderContext) return;
+        if ((sCurrentMode != VCamModeVideo && !sEnabled) || sCurrentMode == VCamModeNone || !sRenderContext) return;
         if (sCurrentMode == VCamModeImage) {
             photo = sReplacementImage;
         } else if (sCurrentVideoBuffer) {
