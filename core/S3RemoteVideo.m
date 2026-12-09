@@ -559,7 +559,7 @@ BOOL S3ApplyRemoteVideoIfNeeded(CVPixelBufferRef pb) {
                  (unsigned long long)sBlitFail,
                  (unsigned long long)sFailWhy[0], (unsigned long long)sFailWhy[1],
                  (unsigned long long)sFailWhy[2], (unsigned long long)sFailWhy[3],
-                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5], sBlitMsAvg);
+                 (unsigned long long)sFailWhy[4], (unsigned long long)sFailWhy[5], sBlitMsAvg]);
         }
 
         if (!painted) return NO;      // 没画上就让调用方回退到 vcam 自己的替换
